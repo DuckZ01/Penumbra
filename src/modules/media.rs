@@ -381,7 +381,7 @@ impl MediaViews {
         art_frame.set_child(Some(&art_fallback));
         art_frame.add_overlay(&art_picture);
 
-        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 18);
         right_col.set_hexpand(true);
         right_col.set_vexpand(true);
         right_col.set_valign(gtk4::Align::Center);
@@ -470,7 +470,7 @@ impl MediaViews {
         vol_row.append(&vol_scale);
         vol_row.append(&vol_pct_label);
 
-        let bottom_bars = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let bottom_bars = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         bottom_bars.set_valign(gtk4::Align::End);
         bottom_bars.append(&scrub_row);
         bottom_bars.append(&vol_row);
