@@ -1,0 +1,15 @@
+[package]
+name = "penumbra"
+version = "0.1.0"
+edition = "2024"
+description = "Dynamic Island for MacBooks running Linux on Wayland"
+
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_14"] }
+libadwaita = { version = "0.9", features = ["v1_5"] }
+gtk4-layer-shell = "0.9"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+dirs = "6"
+zbus = "5"
+ureq = "3"

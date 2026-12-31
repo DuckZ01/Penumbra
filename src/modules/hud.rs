@@ -1,0 +1,313 @@
+use gtk4::glib;
+use gtk4::prelude::*;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const HUD_HOLD_MS: u64 = 1600;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudKind {
+    Volume,
+    Brightness,
+}
+
+#[derive(Debug, Clone)]
+pub struct HudSnapshot {
+    pub kind: HudKind,
+    pub fraction: f64,
+    pub muted: bool,
+    pub active: bool,
+}
+
+struct HudInternal {
+    kind: HudKind,
+    fraction: f64,
+    muted: bool,
+    last_change: Option<Instant>,
+}
+
+/// Watches Volume (`wpctl`) and Screen Brightness (`/sys/class/backlight/*`),
+/// triggering a sleek Live Activity bar + percentage readout whenever either changes.
+#[derive(Clone)]
+pub struct HudViews {
+    pub left_icon: gtk4::Image,
+    pub right_box: gtk4::Box,
+    right_bar: gtk4::DrawingArea,
+    pct_label: gtk4::Label,
+    state: Arc<Mutex<HudInternal>>,
+    /// (kind, target_frac, display_frac, muted)
+    draw_state: Arc<Mutex<(HudKind, f64, f64, bool)>>,
+}
+
+impl HudViews {
+    pub fn start() -> Self {
+        let state = Arc::new(Mutex::new(HudInternal {
+            kind: HudKind::Volume,
+            fraction: 0.0,
+            muted: false,
+            last_change: None,
+        }));
+        let draw_state = Arc::new(Mutex::new((HudKind::Volume, 0.0f64, 0.0f64, false)));
+
+        {
+            let state_bg = state.clone();
+            thread::spawn(move || hud_watcher(state_bg));
+        }
+
+        let left_icon = gtk4::Image::from_icon_name("audio-volume-high-symbolic");
+        left_icon.add_css_class("hud-icon");
+        left_icon.set_pixel_size(15);
+        left_icon.set_visible(false);
+
+        let right_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        right_box.set_valign(gtk4::Align::Center);
+        right_box.set_visible(false);
+
+        let right_bar = gtk4::DrawingArea::new();
+        right_bar.set_content_width(40);
+        right_bar.set_content_height(18);
+        right_bar.set_valign(gtk4::Align::Center);
+
+        let pct_label = gtk4::Label::new(Some("0%"));
+        pct_label.add_css_class("hud-pct");
+        pct_label.set_width_chars(4);
+        pct_label.set_xalign(1.0);
+
+        right_box.append(&right_bar);
+        right_box.append(&pct_label);
+
+        let draw_ref = draw_state.clone();
+        right_bar.set_draw_func(move |_, cr, w, h| {
+            let (kind, _target, frac, muted) = draw_ref
+                .lock()
+                .map(|g| *g)
+                .unwrap_or((HudKind::Volume, 0.0, 0.0, false));
+
+            let bar_h = 5.0;
+            let y = (h as f64 - bar_h) / 2.0;
+            let r = bar_h / 2.0;
+            let full_w = (w as f64).max(8.0);
+
+            // Background track.
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
+            draw_pill(cr, 0.0, y, full_w, bar_h, r);
+            let _ = cr.fill();
+
+            // Smoothly filled level.
+            let fill_w =
+                (full_w * frac.clamp(0.0, 1.0)).max(if frac > 0.005 { bar_h } else { 0.0 });
+            if fill_w > 0.1 {
+                let (red, green, blue) = if muted {
+                    (1.0, 0.38, 0.38)
+                } else {
+                    match kind {
+                        HudKind::Volume => (0.62, 0.49, 1.0),
+                        HudKind::Brightness => (1.0, 0.80, 0.38),
+                    }
+                };
+                cr.set_source_rgba(red, green, blue, 0.96);
+                draw_pill(cr, 0.0, y, fill_w, bar_h, r);
+                let _ = cr.fill();
+            }
+        });
+
+        // 60fps smooth interpolation tick while HUD bar is visible.
+        {
+            let draw_tick = draw_state.clone();
+            let bar_weak = right_bar.downgrade();
+            let box_weak = right_box.downgrade();
+            glib::timeout_add_local(Duration::from_millis(16), move || {
+                let (Some(bar), Some(rbox)) = (bar_weak.upgrade(), box_weak.upgrade()) else {
+                    return glib::ControlFlow::Break;
+                };
+                if !rbox.is_visible() {
+                    return glib::ControlFlow::Continue;
+                }
+                let mut needs_draw = false;
+                if let Ok(mut d) = draw_tick.lock() {
+                    let diff = d.1 - d.2;
+                    if diff.abs() > 0.002 {
+                        d.2 += diff * 0.28;
+                        needs_draw = true;
+                    } else if diff.abs() > 0.0 {
+                        d.2 = d.1;
+                        needs_draw = true;
+                    }
+                }
+                if needs_draw {
+                    bar.queue_draw();
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+
+        Self {
+            left_icon,
+            right_box,
+            right_bar,
+            pct_label,
+            state,
+            draw_state,
+        }
+    }
+
+    pub fn snapshot(&self) -> HudSnapshot {
+        let g = self.state.lock().unwrap();
+        let active = g
+            .last_change
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(HUD_HOLD_MS));
+        HudSnapshot {
+            kind: g.kind,
+            fraction: g.fraction,
+            muted: g.muted,
+            active,
+        }
+    }
+
+    pub fn apply_snapshot(&self, snap: &HudSnapshot, show: bool) {
+        self.left_icon.set_visible(show);
+        self.right_box.set_visible(show);
+        if !show {
+            return;
+        }
+
+        let icon_name = match snap.kind {
+            HudKind::Volume => {
+                if snap.muted || snap.fraction <= 0.005 {
+                    "audio-volume-muted-symbolic"
+                } else if snap.fraction < 0.35 {
+                    "audio-volume-low-symbolic"
+                } else if snap.fraction < 0.70 {
+                    "audio-volume-medium-symbolic"
+                } else {
+                    "audio-volume-high-symbolic"
+                }
+            }
+            HudKind::Brightness => "display-brightness-symbolic",
+        };
+        self.left_icon.set_icon_name(Some(icon_name));
+
+        for cls in ["hud-vol", "hud-muted", "hud-bright"] {
+            self.left_icon.remove_css_class(cls);
+        }
+        let cls = if snap.muted {
+            "hud-muted"
+        } else {
+            match snap.kind {
+                HudKind::Volume => "hud-vol",
+                HudKind::Brightness => "hud-bright",
+            }
+        };
+        self.left_icon.add_css_class(cls);
+
+        let target = if snap.muted { 0.0 } else { snap.fraction };
+        let pct = (target * 100.0).round() as i32;
+        self.pct_label.set_text(&format!("{pct}%"));
+
+        if let Ok(mut d) = self.draw_state.lock() {
+            // If switching between Volume <-> Brightness, jump display_frac immediately.
+            let display = if d.0 != snap.kind { target } else { d.2 };
+            *d = (snap.kind, target, display, snap.muted);
+        }
+        self.right_bar.queue_draw();
+    }
+}
+
+fn hud_watcher(state: Arc<Mutex<HudInternal>>) {
+    let bl_dir = find_first_backlight();
+
+    let mut last_vol = read_volume();
+    let mut last_bl = bl_dir.as_ref().and_then(|d| read_sysfs_ratio(d));
+
+    loop {
+        thread::sleep(Duration::from_millis(90));
+
+        if let Some((vol, muted)) = read_volume() {
+            let changed = match last_vol {
+                Some((pv, pm)) => (vol - pv).abs() > 0.004 || muted != pm,
+                None => false,
+            };
+            last_vol = Some((vol, muted));
+            if changed {
+                record_event(&state, HudKind::Volume, vol, muted);
+            }
+        }
+
+        if let Some(ref dir) = bl_dir
+            && let Some(val) = read_sysfs_ratio(dir)
+        {
+            let changed = last_bl.is_some_and(|prev| (val - prev).abs() > 0.004);
+            last_bl = Some(val);
+            if changed {
+                record_event(&state, HudKind::Brightness, val, false);
+            }
+        }
+    }
+}
+
+fn record_event(state: &Arc<Mutex<HudInternal>>, kind: HudKind, fraction: f64, muted: bool) {
+    if let Ok(mut g) = state.lock() {
+        g.kind = kind;
+        g.fraction = fraction.clamp(0.0, 1.0);
+        g.muted = muted;
+        g.last_change = Some(Instant::now());
+    }
+}
+
+fn read_volume() -> Option<(f64, bool)> {
+    let out = Command::new("wpctl")
+        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let muted = text.contains("MUTED");
+    let num_str = text.split_whitespace().nth(1)?;
+    let vol: f64 = num_str.parse().ok()?;
+    Some((vol.clamp(0.0, 1.0), muted))
+}
+
+fn find_first_backlight() -> Option<PathBuf> {
+    let entries = fs::read_dir("/sys/class/backlight").ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.join("brightness").exists() && path.join("max_brightness").exists() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn read_sysfs_ratio(dir: &PathBuf) -> Option<f64> {
+    let cur: f64 = fs::read_to_string(dir.join("brightness"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let max: f64 = fs::read_to_string(dir.join("max_brightness"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    if max <= 0.0 {
+        return None;
+    }
+    Some((cur / max).clamp(0.0, 1.0))
+}
+
+fn draw_pill(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let r = r.min(w / 2.0).min(h / 2.0);
+    let deg = std::f64::consts::PI / 180.0;
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -90.0 * deg, 0.0 * deg);
+    cr.arc(x + w - r, y + h - r, r, 0.0 * deg, 90.0 * deg);
+    cr.arc(x + r, y + h - r, r, 90.0 * deg, 180.0 * deg);
+    cr.arc(x + r, y + r, r, 180.0 * deg, 270.0 * deg);
+    cr.close_path();
+}

@@ -1,0 +1,1336 @@
+use crate::config::{Config, ModuleId};
+use crate::hardware::{HardwareProfile, NotchGeometry};
+use crate::island::state::{IslandState, SmartContext};
+use crate::modules::audio::AudioVisualizer;
+use crate::modules::camera::CameraViews;
+use crate::modules::clipboard::ClipboardViews;
+use crate::modules::hud::HudViews;
+use crate::modules::media::{MediaBackend, MediaViews};
+use crate::modules::notes::NotesViews;
+use crate::modules::shelf::ShelfViews;
+use crate::modules::timer::TimerViews;
+use gtk4::cairo;
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use libadwaita as adw;
+use libadwaita::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Maximum canvas size for the transparent layer-shell window.
+/// Input region is dynamically masked to the exact animated pill bounds so
+/// pointer events outside the pill pass straight through to windows below.
+const MAX_CANVAS_WIDTH: i32 = 560;
+const MAX_CANVAS_HEIGHT: i32 = 340;
+const AMBIENT_EAR_EXTRA_WIDTH: i32 = 164;
+/// Invisible forgiving hover deadzone around the pill ONLY while expanded.
+const EXPANDED_DEADZONE_PX: i32 = 14;
+
+struct SharedState {
+    config: Config,
+    profile: HardwareProfile,
+    detected_geom: NotchGeometry,
+    island_state: IslandState,
+    active_module: ModuleId,
+    smart_ctx: SmartContext,
+    current_width: f64,
+    current_height: f64,
+    open_timer: Option<glib::SourceId>,
+    close_timer: Option<glib::SourceId>,
+    morph_anim: Option<adw::TimedAnimation>,
+}
+
+impl SharedState {
+    fn base_notch(&self) -> (i32, i32, i32) {
+        if self.config.notch_override.enabled {
+            (
+                self.config.notch_override.width.max(120),
+                self.config.notch_override.height.max(24),
+                self.config.notch_override.top_offset.max(0),
+            )
+        } else {
+            (
+                self.detected_geom.width,
+                self.detected_geom.height,
+                self.detected_geom.top_offset,
+            )
+        }
+    }
+
+    fn target_dimensions(&self, state: IslandState) -> (f64, f64) {
+        let (nw, nh, _) = self.base_notch();
+        match state {
+            IslandState::Idle => (nw as f64, nh as f64),
+            IslandState::Ambient => ((nw + AMBIENT_EAR_EXTRA_WIDTH) as f64, nh as f64),
+            IslandState::Expanded => (
+                self.config.notch_override.expanded_width.clamp(320, MAX_CANVAS_WIDTH - 20) as f64,
+                self.config.notch_override.expanded_height.clamp(160, MAX_CANVAS_HEIGHT - 20) as f64,
+            ),
+        }
+    }
+}
+
+pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
+    let profile = HardwareProfile::detect();
+    let config = Config::load();
+
+    // Detect primary monitor scale and logical height for accurate notch sizing.
+    let (scale, screen_h) = gtk4::gdk::Display::default()
+        .and_then(|d| d.monitors().item(0))
+        .and_then(|obj| obj.downcast::<gtk4::gdk::Monitor>().ok())
+        .map(|m| (m.scale(), m.geometry().height()))
+        .unwrap_or((1.0, 1080));
+
+    let detected_geom = profile.resolve_geometry(scale, screen_h);
+    let initial_w = if config.notch_override.enabled {
+        config.notch_override.width
+    } else {
+        detected_geom.width
+    };
+    let initial_h = if config.notch_override.enabled {
+        config.notch_override.height
+    } else {
+        detected_geom.height
+    };
+
+    let shared = Rc::new(RefCell::new(SharedState {
+        config,
+        profile,
+        detected_geom,
+        island_state: IslandState::Idle,
+        active_module: ModuleId::Media,
+        smart_ctx: SmartContext::default(),
+        current_width: initial_w as f64,
+        current_height: initial_h as f64,
+        open_timer: None,
+        close_timer: None,
+        morph_anim: None,
+    }));
+
+    let window = gtk4::ApplicationWindow::builder()
+        .application(app)
+        .title("Penumbra")
+        .decorated(false)
+        .resizable(false)
+        .default_width(MAX_CANVAS_WIDTH)
+        .default_height(MAX_CANVAS_HEIGHT)
+        .build();
+    window.add_css_class("penumbra-window");
+
+    // Configure Wayland layer-shell: floating top-center overlay, zero exclusive zone.
+    window.init_layer_shell();
+    window.set_namespace(Some("penumbra"));
+    window.set_layer(Layer::Overlay);
+    window.set_anchor(Edge::Top, true);
+    window.set_exclusive_zone(-1);
+    window.set_keyboard_mode(KeyboardMode::None);
+    window.set_margin(Edge::Top, shared.borrow().base_notch().2);
+
+    // Outer transparent canvas that centers the pill horizontally at the top edge.
+    let canvas = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    canvas.set_halign(gtk4::Align::Fill);
+    canvas.set_valign(gtk4::Align::Start);
+    canvas.set_size_request(MAX_CANVAS_WIDTH, MAX_CANVAS_HEIGHT);
+
+    // The visible black island pill.
+    let pill = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    pill.add_css_class("penumbra-pill");
+    pill.add_css_class("idle");
+    if shared.borrow().detected_geom.flush_with_notch {
+        pill.add_css_class("flush-notch");
+    }
+    pill.set_halign(gtk4::Align::Center);
+    pill.set_valign(gtk4::Align::Start);
+    pill.set_overflow(gtk4::Overflow::Hidden);
+    pill.set_size_request(initial_w, initial_h);
+
+    // Dynamic accent CSS provider (defines @penumbra_accent + @penumbra_accent_fg live).
+    let accent_provider = gtk4::CssProvider::new();
+    if let Some(display) = gtk4::gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &accent_provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+    }
+    let initial_accent = shared.borrow().config.accent_color.clone();
+    apply_accent_css(&accent_provider, &initial_accent);
+
+    // Start background modules: MPRIS media, PipeWire audio waves, Shelf, Timer, Camera,
+    // Notes scratchpad, Clipboard history, and Hardware HUD (volume/brightness).
+    let media_backend = MediaBackend::start();
+    let audio_viz = AudioVisualizer::start(&initial_accent);
+    let media_views = Rc::new(MediaViews::build(media_backend.clone()));
+    let shelf_views = ShelfViews::build();
+    let timer_views = TimerViews::build();
+    let camera_views = CameraViews::build();
+    let notes_views = NotesViews::build();
+    let clipboard_views = ClipboardViews::build();
+    let hud_views = HudViews::start();
+
+    // --- Top bar inside the pill (flanks the physical notch cutout!) ---
+    // When Ambient: shows Live Activities (HUD / album art + waves / timer).
+    // When Expanded: shows active module title on the left of the notch,
+    //                and Settings + Menu buttons on the right of the notch!
+    let ambient_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    ambient_row.add_css_class("ambient-row");
+    ambient_row.set_height_request(initial_h);
+
+    let left_ear = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    left_ear.add_css_class("ambient-ear");
+    left_ear.set_halign(gtk4::Align::Start);
+    left_ear.set_valign(gtk4::Align::Center);
+    left_ear.set_visible(false);
+
+    let ear_art_frame = gtk4::Overlay::new();
+    ear_art_frame.add_css_class("ear-art-frame");
+    ear_art_frame.set_size_request(22, 22);
+    ear_art_frame.set_overflow(gtk4::Overflow::Hidden);
+    ear_art_frame.set_child(Some(&media_views.ear_fallback));
+    ear_art_frame.add_overlay(&media_views.ear_art);
+
+    let ear_timer_icon = gtk4::Image::from_icon_name("preferences-system-time-symbolic");
+    ear_timer_icon.add_css_class("ear-timer-icon");
+    ear_timer_icon.set_pixel_size(15);
+    ear_timer_icon.set_visible(false);
+
+    left_ear.append(&hud_views.left_icon);
+    left_ear.append(&ear_art_frame);
+    left_ear.append(&ear_timer_icon);
+
+    // Expanded top-left title (sits left of the physical notch).
+    let title_label = gtk4::Label::new(Some("Media"));
+    title_label.add_css_class("island-title");
+    title_label.set_halign(gtk4::Align::Start);
+    title_label.set_valign(gtk4::Align::Center);
+    title_label.set_visible(false);
+
+    let notch_spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    notch_spacer.set_hexpand(true);
+
+    let right_ear = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    right_ear.add_css_class("ambient-ear");
+    right_ear.set_halign(gtk4::Align::End);
+    right_ear.set_valign(gtk4::Align::Center);
+    right_ear.set_visible(false);
+    let wave_widget = audio_viz.create_widget(30, 18);
+    right_ear.append(&hud_views.right_box);
+    right_ear.append(&timer_views.ear_label);
+    right_ear.append(&wave_widget);
+
+    // Expanded top-right controls (sits right of the physical notch): Settings gear + Menu.
+    let header_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    header_actions.set_halign(gtk4::Align::End);
+    header_actions.set_valign(gtk4::Align::Center);
+    header_actions.set_visible(false);
+
+    let settings_btn = gtk4::Button::from_icon_name("emblem-system-symbolic");
+    settings_btn.add_css_class("pill-icon-btn");
+    settings_btn.set_valign(gtk4::Align::Center);
+    settings_btn.set_halign(gtk4::Align::Center);
+    settings_btn.set_size_request(26, 26);
+    settings_btn.set_tooltip_text(Some("Settings"));
+
+    let menu_btn = gtk4::Button::with_label("Menu");
+    menu_btn.add_css_class("pill-btn");
+
+    header_actions.append(&settings_btn);
+    header_actions.append(&menu_btn);
+
+    ambient_row.append(&left_ear);
+    ambient_row.append(&title_label);
+    ambient_row.append(&notch_spacer);
+    ambient_row.append(&right_ear);
+    ambient_row.append(&header_actions);
+    pill.append(&ambient_row);
+
+    // --- Expanded content container (starts right below the notch strip!) ---
+    let expanded_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    expanded_box.add_css_class("expanded-content");
+    expanded_box.set_halign(gtk4::Align::Center);
+    expanded_box.set_vexpand(true);
+    expanded_box.set_size_request(
+        shared
+            .borrow()
+            .config
+            .notch_override
+            .expanded_width
+            .clamp(320, MAX_CANVAS_WIDTH - 20),
+        -1,
+    );
+
+    // Module stack.
+    let stack = gtk4::Stack::new();
+    stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+    stack.set_transition_duration(140);
+    stack.set_vhomogeneous(false);
+    stack.set_hhomogeneous(false);
+    stack.set_vexpand(true);
+
+    stack.add_named(&media_views.page, Some("media"));
+    stack.add_named(&shelf_views.page, Some("shelf"));
+    stack.add_named(&timer_views.page, Some("timer"));
+    stack.add_named(&camera_views.page, Some("camera"));
+    stack.add_named(&notes_views.page, Some("notes"));
+    stack.add_named(&clipboard_views.page, Some("clipboard"));
+
+    // Non-propagating clip container kept always visible (at 0x0 + opacity 0 when closed)
+    // so GTK never hits a first-layout hitch on frame 1 of opening.
+    let expanded_clip = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::External)
+        .vscrollbar_policy(gtk4::PolicyType::External)
+        .propagate_natural_width(false)
+        .propagate_natural_height(false)
+        .vexpand(false)
+        .hexpand(false)
+        .visible(true)
+        .opacity(0.0)
+        .child(&expanded_box)
+        .build();
+    expanded_clip.set_size_request(0, 0);
+    expanded_box.set_visible(true);
+
+    let menu_page = build_menu_page(
+        &shared,
+        &window,
+        &stack,
+        &title_label,
+        &camera_views,
+        &expanded_clip,
+        &expanded_box,
+    );
+    stack.add_named(&menu_page, Some("menu"));
+
+    let settings_page = build_settings_page(
+        app,
+        &shared,
+        &window,
+        &pill,
+        &ambient_row,
+        &expanded_clip,
+        &expanded_box,
+        &accent_provider,
+        &audio_viz,
+    );
+    stack.add_named(&settings_page, Some("settings"));
+
+    expanded_box.append(&stack);
+    pill.append(&expanded_clip);
+
+    canvas.append(&pill);
+    window.set_child(Some(&canvas));
+
+    // Helper: update Wayland input region to match the current animated pill bounds,
+    // adding a forgiving invisible deadzone on left/right/bottom while Expanded.
+    let update_input_region = {
+        let window = window.clone();
+        let shared = shared.clone();
+        move |w: f64, h: f64| {
+            if let Some(surface) = window.surface() {
+                let pad = if shared.borrow().island_state == IslandState::Expanded {
+                    EXPANDED_DEADZONE_PX
+                } else {
+                    0
+                };
+                let iw = ((w.ceil() as i32) + pad * 2).clamp(40, MAX_CANVAS_WIDTH);
+                let ih = ((h.ceil() as i32) + pad).clamp(20, MAX_CANVAS_HEIGHT);
+                let x = (MAX_CANVAS_WIDTH - iw) / 2;
+                let rect = cairo::RectangleInt::new(x, 0, iw, ih);
+                let region = cairo::Region::create_rectangle(&rect);
+                surface.set_input_region(Some(&region));
+            }
+        }
+    };
+
+    // Set initial input region once mapped.
+    {
+        let shared = shared.clone();
+        let update_input_region = update_input_region.clone();
+        window.connect_map(move |_| {
+            let st = shared.borrow();
+            update_input_region(st.current_width, st.current_height);
+        });
+    }
+
+    // Core transition helper.
+    let transition_to = {
+        let shared = shared.clone();
+        let window = window.clone();
+        let pill = pill.clone();
+        let expanded_clip = expanded_clip.clone();
+        let expanded_box = expanded_box.clone();
+        let left_ear = left_ear.clone();
+        let right_ear = right_ear.clone();
+        let header_actions = header_actions.clone();
+        let stack = stack.clone();
+        let title_label = title_label.clone();
+        let camera_views = camera_views.clone();
+        let update_input_region = update_input_region.clone();
+
+        Rc::new(move |next_state: IslandState| {
+            let (from_w, from_h, to_w, to_h, open_mod) = {
+                let mut st = shared.borrow_mut();
+                if st.island_state == next_state {
+                    return;
+                }
+                st.island_state = next_state;
+                let (tw, th) = st.target_dimensions(next_state);
+                let open_mod = if next_state == IslandState::Expanded {
+                    let m = st.smart_ctx.resolve_open_module(&st.config);
+                    st.active_module = m;
+                    Some(m)
+                } else {
+                    None
+                };
+                (st.current_width, st.current_height, tw, th, open_mod)
+            };
+
+            if let Some(m) = open_mod {
+                stack.set_visible_child_name(m.as_stack_name());
+                title_label.set_text(m.label());
+                camera_views.set_active(m == ModuleId::Camera);
+                sync_keyboard_mode(&window, m);
+                let nh = shared.borrow().base_notch().1;
+                set_clip_scroll_for_module(
+                    &expanded_clip,
+                    &expanded_box,
+                    m,
+                    to_w.round() as i32,
+                    to_h.round() as i32 - nh,
+                );
+            } else {
+                // Immediately shut off camera & release keyboard focus when collapsing.
+                camera_views.set_active(false);
+                window.set_keyboard_mode(KeyboardMode::None);
+                expanded_clip.set_vscrollbar_policy(gtk4::PolicyType::External);
+            }
+
+            match next_state {
+                IslandState::Idle => {
+                    // Stay solid black while smoothly shrinking back into the notch;
+                    // `.idle` (transparent) is applied in `connect_done` once tucked away.
+                    pill.remove_css_class("expanded");
+                    pill.remove_css_class("ambient");
+                    left_ear.set_visible(false);
+                    right_ear.set_visible(false);
+                    title_label.set_visible(false);
+                    header_actions.set_visible(false);
+                }
+                IslandState::Ambient => {
+                    pill.remove_css_class("idle");
+                    pill.remove_css_class("expanded");
+                    pill.add_css_class("ambient");
+                    left_ear.set_visible(true);
+                    right_ear.set_visible(true);
+                    title_label.set_visible(false);
+                    header_actions.set_visible(false);
+                }
+                IslandState::Expanded => {
+                    let target_w = to_w.round() as i32;
+                    let nh = shared.borrow().base_notch().1;
+                    let target_ch = if open_mod == Some(ModuleId::Settings) {
+                        -1
+                    } else {
+                        (to_h.round() as i32 - nh).max(100)
+                    };
+                    expanded_box.set_size_request(target_w, target_ch);
+                    pill.remove_css_class("idle");
+                    pill.remove_css_class("ambient");
+                    pill.add_css_class("expanded");
+                    left_ear.set_visible(false);
+                    right_ear.set_visible(false);
+                    title_label.set_visible(true);
+                    header_actions.set_visible(true);
+                }
+            }
+
+            let expanding = next_state == IslandState::Expanded;
+            let notch_h = shared.borrow().base_notch().1 as f64;
+            let target_w = to_w;
+
+            // Update Wayland input region immediately to target bounds so collapsing
+            // never leaves a lingering invisible hover zone below the notch.
+            update_input_region(to_w, to_h);
+
+            let morph_target = adw::CallbackAnimationTarget::new({
+                let shared = shared.clone();
+                let pill = pill.clone();
+                let expanded_clip = expanded_clip.clone();
+                move |t| {
+                    let w = from_w + (to_w - from_w) * t;
+                    let h = from_h + (to_h - from_h) * t;
+                    {
+                        let mut st = shared.borrow_mut();
+                        st.current_width = w;
+                        st.current_height = h;
+                    }
+                    let iw = w.round() as i32;
+                    let ih = h.round() as i32;
+                    let content_h = (h - notch_h).max(0.0).round() as i32;
+                    expanded_clip.set_size_request(iw, content_h);
+                    // Keep inner content dead-center on screen while the pill widens symmetrically.
+                    let h_offset = ((target_w - w) / 2.0).max(0.0);
+                    expanded_clip.hadjustment().set_value(h_offset);
+                    expanded_clip.set_opacity(if expanding {
+                        ((t - 0.25) / 0.75).clamp(0.0, 1.0)
+                    } else {
+                        (1.0 - t * 2.2).clamp(0.0, 1.0)
+                    });
+                    pill.set_size_request(iw, ih);
+                }
+            });
+
+            let anim = adw::TimedAnimation::new(&pill, 0.0, 1.0, 220, morph_target);
+            anim.set_easing(adw::Easing::EaseOutCubic);
+            if next_state == IslandState::Idle {
+                let pill_done = pill.clone();
+                let shared_done = shared.clone();
+                anim.connect_done(move |_| {
+                    if shared_done.borrow().island_state == IslandState::Idle {
+                        pill_done.add_css_class("idle");
+                    }
+                });
+            }
+
+            // Take old animation out and drop the borrow BEFORE pausing/playing,
+            // since libadwaita animation methods can synchronously invoke callbacks.
+            let old_anim = shared.borrow_mut().morph_anim.replace(anim.clone());
+            if let Some(old) = old_anim {
+                old.pause();
+            }
+            anim.play();
+        })
+    };
+
+    // Settings gear button toggles directly between Settings and current default module.
+    {
+        let shared = shared.clone();
+        let window = window.clone();
+        let stack = stack.clone();
+        let title_label = title_label.clone();
+        let camera_views = camera_views.clone();
+        let expanded_clip = expanded_clip.clone();
+        let expanded_box = expanded_box.clone();
+        settings_btn.connect_clicked(move |_| {
+            let (next, tw, tch) = {
+                let mut st = shared.borrow_mut();
+                let next = if st.active_module == ModuleId::Settings {
+                    st.smart_ctx.resolve_open_module(&st.config)
+                } else {
+                    ModuleId::Settings
+                };
+                st.active_module = next;
+                let (tw, th) = st.target_dimensions(IslandState::Expanded);
+                let nh = st.base_notch().1;
+                (next, tw.round() as i32, th.round() as i32 - nh)
+            };
+            stack.set_visible_child_name(next.as_stack_name());
+            title_label.set_text(next.label());
+            camera_views.set_active(next == ModuleId::Camera);
+            sync_keyboard_mode(&window, next);
+            set_clip_scroll_for_module(&expanded_clip, &expanded_box, next, tw, tch);
+        });
+    }
+
+    // Menu button toggles between current module and the Menu grid.
+    {
+        let shared = shared.clone();
+        let window = window.clone();
+        let stack = stack.clone();
+        let title_label = title_label.clone();
+        let camera_views = camera_views.clone();
+        let expanded_clip = expanded_clip.clone();
+        let expanded_box = expanded_box.clone();
+        menu_btn.connect_clicked(move |_| {
+            let (next, tw, tch) = {
+                let mut st = shared.borrow_mut();
+                let next = if st.active_module == ModuleId::Menu {
+                    st.smart_ctx.resolve_open_module(&st.config)
+                } else {
+                    ModuleId::Menu
+                };
+                st.active_module = next;
+                let (tw, th) = st.target_dimensions(IslandState::Expanded);
+                let nh = st.base_notch().1;
+                (next, tw.round() as i32, th.round() as i32 - nh)
+            };
+            stack.set_visible_child_name(next.as_stack_name());
+            title_label.set_text(next.label());
+            camera_views.set_active(next == ModuleId::Camera);
+            sync_keyboard_mode(&window, next);
+            set_clip_scroll_for_module(&expanded_clip, &expanded_box, next, tw, tch);
+        });
+    }
+
+    // Periodic UI sync (80ms for snappy Volume/Brightness/Keyboard HUD response):
+    // pulls latest HUD, MPRIS, Timer, and Shelf state, and pops Live Activities automatically.
+    {
+        let shared = shared.clone();
+        let media_backend = media_backend.clone();
+        let media_views = media_views.clone();
+        let audio_viz = audio_viz.clone();
+        let shelf_views = shelf_views.clone();
+        let timer_views = timer_views.clone();
+        let hud_views = hud_views.clone();
+        let wave_widget = wave_widget.clone();
+        let ear_art_frame = ear_art_frame.clone();
+        let ear_timer_icon = ear_timer_icon.clone();
+        let transition_to = transition_to.clone();
+        let tick_counter = std::cell::Cell::new(0u32);
+        glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+            let count = tick_counter.get().wrapping_add(1);
+            tick_counter.set(count);
+
+            let hud_snap = hud_views.snapshot();
+            let hud_enabled = shared.borrow().config.hud_enabled;
+            let show_hud = hud_enabled && hud_snap.active;
+
+            // Update MPRIS/media every 3rd tick (~240ms) to stay lightweight.
+            let (media_playing, timer_on, shelf_items) = if count % 3 == 1 {
+                let snap = media_backend.snapshot();
+                media_views.apply_snapshot(&snap);
+                audio_viz.set_active(snap.playing);
+                (snap.playing, timer_views.is_running(), shelf_views.has_items())
+            } else {
+                let st = shared.borrow();
+                (
+                    st.smart_ctx.media_playing,
+                    timer_views.is_running(),
+                    shelf_views.has_items(),
+                )
+            };
+
+            // Hardware HUD temporarily takes over Live Activities while active, then hands back.
+            hud_views.apply_snapshot(&hud_snap, show_hud);
+            ear_art_frame.set_visible(!show_hud && media_playing);
+            ear_timer_icon.set_visible(!show_hud && timer_on && !media_playing);
+            timer_views.ear_label.set_visible(!show_hud && timer_on);
+            wave_widget.set_visible(!show_hud && media_playing);
+
+            let maybe_next_rest = {
+                let mut st = shared.borrow_mut();
+                st.smart_ctx.media_playing = media_playing;
+                st.smart_ctx.timer_running = timer_on;
+                st.smart_ctx.shelf_has_items = shelf_items;
+                st.smart_ctx.hud_active = show_hud;
+                if st.island_state != IslandState::Expanded {
+                    let rest = st.smart_ctx.resting_state(&st.config);
+                    if rest != st.island_state {
+                        Some(rest)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+
+            if let Some(next_state) = maybe_next_rest {
+                transition_to(next_state);
+            }
+
+            glib::ControlFlow::Continue
+        });
+    }
+
+    // Hover controller on `canvas` (bounded by the Wayland input_region, which includes
+    // the forgiving 14px deadzone when expanded): expands on hover, collapses after cooldown.
+    let motion = gtk4::EventControllerMotion::new();
+    {
+        let shared = shared.clone();
+        let transition_to = transition_to.clone();
+        motion.connect_enter(move |_, _, _| {
+            let delay = {
+                let mut st = shared.borrow_mut();
+                if let Some(id) = st.close_timer.take() {
+                    id.remove();
+                }
+                if st.island_state == IslandState::Expanded || st.open_timer.is_some() {
+                    return;
+                }
+                st.config.hover_open_delay_ms
+            };
+
+            let shared_inner = shared.clone();
+            let transition_inner = transition_to.clone();
+            let src = glib::timeout_add_local_once(
+                std::time::Duration::from_millis(delay),
+                move || {
+                    shared_inner.borrow_mut().open_timer = None;
+                    transition_inner(IslandState::Expanded);
+                },
+            );
+            shared.borrow_mut().open_timer = Some(src);
+        });
+    }
+    {
+        let shared = shared.clone();
+        let transition_to = transition_to.clone();
+        motion.connect_leave(move |_| {
+            let delay = {
+                let mut st = shared.borrow_mut();
+                if let Some(id) = st.open_timer.take() {
+                    id.remove();
+                }
+                if st.close_timer.is_some() {
+                    return;
+                }
+                st.config.hover_close_delay_ms
+            };
+
+            let shared_inner = shared.clone();
+            let transition_inner = transition_to.clone();
+            let src = glib::timeout_add_local_once(
+                std::time::Duration::from_millis(delay),
+                move || {
+                    let rest = {
+                        let mut st = shared_inner.borrow_mut();
+                        st.close_timer = None;
+                        st.smart_ctx.resting_state(&st.config)
+                    };
+                    transition_inner(rest);
+                },
+            );
+            shared.borrow_mut().close_timer = Some(src);
+        });
+    }
+    canvas.add_controller(motion);
+
+    // Drag-and-drop controller on the whole canvas/notch: dragging a file/image onto the notch
+    // immediately opens the File Shelf so the user can drop it in one fluid gesture.
+    {
+        let shared_enter = shared.clone();
+        let transition_enter = transition_to.clone();
+        let stack_enter = stack.clone();
+        let title_enter = title_label.clone();
+
+        let shared_leave = shared.clone();
+        shelf_views.attach_drop_target(
+            &canvas,
+            move || {
+                let already_expanded = {
+                    let mut st = shared_enter.borrow_mut();
+                    if let Some(id) = st.close_timer.take() {
+                        id.remove();
+                    }
+                    st.smart_ctx.dragging_file = true;
+                    st.active_module = ModuleId::Shelf;
+                    st.island_state == IslandState::Expanded
+                };
+                stack_enter.set_visible_child_name(ModuleId::Shelf.as_stack_name());
+                title_enter.set_text(ModuleId::Shelf.label());
+                if !already_expanded {
+                    transition_enter(IslandState::Expanded);
+                }
+            },
+            move || {
+                shared_leave.borrow_mut().smart_ctx.dragging_file = false;
+            },
+        );
+    }
+
+    // Collapse smoothly after the user finishes dragging a parked file OUT to another app.
+    {
+        let shared_done = shared.clone();
+        let transition_done = transition_to.clone();
+        shelf_views.set_on_drag_out_done(move || {
+            let shared_inner = shared_done.clone();
+            let transition_inner = transition_done.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(160), move || {
+                let rest = {
+                    let st = shared_inner.borrow();
+                    st.smart_ctx.resting_state(&st.config)
+                };
+                transition_inner(rest);
+            });
+        });
+    }
+
+    // Log detected hardware for quick debugging.
+    {
+        let st = shared.borrow();
+        eprintln!(
+            "[penumbra] model='{}' scale={:.2} detected={}x{} flush={}",
+            st.profile.model_name,
+            scale,
+            st.detected_geom.width,
+            st.detected_geom.height,
+            st.detected_geom.flush_with_notch
+        );
+    }
+
+    window
+}
+
+fn sync_keyboard_mode(window: &gtk4::ApplicationWindow, module: ModuleId) {
+    if module == ModuleId::Notes {
+        window.set_keyboard_mode(KeyboardMode::OnDemand);
+    } else {
+        window.set_keyboard_mode(KeyboardMode::None);
+    }
+}
+
+fn set_clip_exact_size(clip: &gtk4::ScrolledWindow, w: i32, h: i32) {
+    clip.set_size_request(w.max(0), h.max(0));
+}
+
+fn set_clip_scroll_for_module(
+    clip: &gtk4::ScrolledWindow,
+    expanded_box: &gtk4::Box,
+    module: ModuleId,
+    target_w: i32,
+    target_content_h: i32,
+) {
+    if module == ModuleId::Settings {
+        expanded_box.set_size_request(target_w, -1);
+        clip.set_vscrollbar_policy(gtk4::PolicyType::Automatic);
+    } else {
+        expanded_box.set_size_request(target_w, target_content_h.max(100));
+        clip.set_vscrollbar_policy(gtk4::PolicyType::External);
+        clip.vadjustment().set_value(0.0);
+    }
+}
+
+fn build_menu_page(
+    shared: &Rc<RefCell<SharedState>>,
+    window: &gtk4::ApplicationWindow,
+    stack: &gtk4::Stack,
+    title_label: &gtk4::Label,
+    camera_views: &CameraViews,
+    expanded_clip: &gtk4::ScrolledWindow,
+    expanded_box: &gtk4::Box,
+) -> gtk4::Box {
+    let grid = gtk4::Grid::new();
+    grid.set_row_spacing(8);
+    grid.set_column_spacing(8);
+    grid.set_halign(gtk4::Align::Center);
+    grid.set_valign(gtk4::Align::Center);
+
+    let items = [
+        (ModuleId::Media, "♫  Media", 0, 0),
+        (ModuleId::Shelf, "▣  File Shelf", 1, 0),
+        (ModuleId::Timer, "◷  Timer", 0, 1),
+        (ModuleId::Camera, "◉  Camera", 1, 1),
+        (ModuleId::Notes, "✎  Notes", 0, 2),
+        (ModuleId::Clipboard, "⧉  Clipboard", 1, 2),
+    ];
+
+    for (module, text, col, row) in items {
+        let btn = gtk4::Button::with_label(text);
+        btn.add_css_class("menu-tile");
+        btn.set_size_request(160, 34);
+
+        let shared = shared.clone();
+        let window = window.clone();
+        let stack = stack.clone();
+        let title_label = title_label.clone();
+        let camera_views = camera_views.clone();
+        let expanded_clip = expanded_clip.clone();
+        let expanded_box = expanded_box.clone();
+        btn.connect_clicked(move |_| {
+            let (tw, tch) = {
+                let mut st = shared.borrow_mut();
+                st.active_module = module;
+                let (tw, th) = st.target_dimensions(IslandState::Expanded);
+                let nh = st.base_notch().1;
+                (tw.round() as i32, th.round() as i32 - nh)
+            };
+            stack.set_visible_child_name(module.as_stack_name());
+            title_label.set_text(module.label());
+            camera_views.set_active(module == ModuleId::Camera);
+            sync_keyboard_mode(&window, module);
+            set_clip_scroll_for_module(&expanded_clip, &expanded_box, module, tw, tch);
+        });
+
+        grid.attach(&btn, col, row, 1, 1);
+    }
+
+    let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    wrapper.set_vexpand(true);
+    wrapper.set_valign(gtk4::Align::Center);
+    wrapper.append(&grid);
+    wrapper
+}
+
+const ACCENT_PRESETS: [(&str, &str); 7] = [
+    ("White", "#f4f4f6"),
+    ("Blue", "#3b82f6"),
+    ("Cyan", "#38bdf8"),
+    ("Green", "#4ade80"),
+    ("Amber", "#fbbf24"),
+    ("Rose", "#fb7185"),
+    ("Violet", "#8b5cf6"),
+];
+
+fn apply_accent_css(provider: &gtk4::CssProvider, hex: &str) {
+    let fg = if is_light_hex(hex) {
+        "#0b0b0e"
+    } else {
+        "#ffffff"
+    };
+    let css = format!(
+        "@define-color penumbra_accent {hex};\n@define-color penumbra_accent_fg {fg};\n"
+    );
+    provider.load_from_string(&css);
+}
+
+fn is_light_hex(hex: &str) -> bool {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6
+        && let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&h[0..2], 16),
+            u8::from_str_radix(&h[2..4], 16),
+            u8::from_str_radix(&h[4..6], 16),
+        )
+    {
+        let lum = 0.299 * (r as f64) + 0.587 * (g as f64) + 0.114 * (b as f64);
+        return lum > 160.0;
+    }
+    true
+}
+
+fn build_settings_page(
+    app: &adw::Application,
+    shared: &Rc<RefCell<SharedState>>,
+    window: &gtk4::ApplicationWindow,
+    pill: &gtk4::Box,
+    ambient_row: &gtk4::Box,
+    expanded_clip: &gtk4::ScrolledWindow,
+    expanded_box: &gtk4::Box,
+    accent_provider: &gtk4::CssProvider,
+    audio_viz: &AudioVisualizer,
+) -> gtk4::Box {
+    let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+    vbox.set_margin_start(4);
+    vbox.set_margin_end(4);
+    vbox.set_margin_bottom(10);
+
+    let (
+        model_text,
+        default_mod,
+        smart_overrides,
+        ambient_ears,
+        close_delay,
+        override_enabled,
+        cur_w,
+        cur_h,
+        exp_w,
+        exp_h,
+    ) = {
+        let st = shared.borrow();
+        let (w, h, _) = st.base_notch();
+        (
+            format!(
+                "Detected: {} ({}×{} logical)",
+                st.profile.model_name, st.detected_geom.width, st.detected_geom.height
+            ),
+            st.config.default_module,
+            st.config.smart_overrides,
+            st.config.ambient_ears_enabled,
+            st.config.hover_close_delay_ms,
+            st.config.notch_override.enabled,
+            w,
+            h,
+            st.config.notch_override.expanded_width,
+            st.config.notch_override.expanded_height,
+        )
+    };
+
+    let hw_label = gtk4::Label::new(Some(&model_text));
+    hw_label.add_css_class("settings-hint");
+    hw_label.set_halign(gtk4::Align::Start);
+    hw_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    vbox.append(&hw_label);
+
+    // Inline segmented default-view picker (2x3 grid covering all 6 modules).
+    let seg_grid = gtk4::Grid::new();
+    seg_grid.set_row_spacing(4);
+    seg_grid.set_column_spacing(4);
+    seg_grid.set_column_homogeneous(true);
+    let mut group_first: Option<gtk4::ToggleButton> = None;
+    let mut seg_buttons: Vec<(ModuleId, gtk4::ToggleButton)> = Vec::new();
+    for (idx, (m, label)) in [
+        (ModuleId::Media, "Media"),
+        (ModuleId::Shelf, "Shelf"),
+        (ModuleId::Timer, "Timer"),
+        (ModuleId::Camera, "Camera"),
+        (ModuleId::Notes, "Notes"),
+        (ModuleId::Clipboard, "Clipboard"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tb = gtk4::ToggleButton::with_label(label);
+        tb.add_css_class("seg-btn");
+        if let Some(ref first) = group_first {
+            tb.set_group(Some(first));
+        } else {
+            group_first = Some(tb.clone());
+        }
+        if m == default_mod {
+            tb.set_active(true);
+        }
+        let shared = shared.clone();
+        tb.connect_toggled(move |btn| {
+            if btn.is_active() {
+                let mut st = shared.borrow_mut();
+                st.config.default_module = m;
+                let _ = st.config.save();
+            }
+        });
+        let col = (idx % 3) as i32;
+        let row = (idx / 3) as i32;
+        seg_grid.attach(&tb, col, row, 1, 1);
+        seg_buttons.push((m, tb));
+    }
+    vbox.append(&labeled_row("Default view", &seg_grid));
+
+    // Accent color swatches (applies live to UI accents + music waves/icon).
+    let cur_accent = shared.borrow().config.accent_color.clone();
+    let swatch_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    swatch_row.set_valign(gtk4::Align::Center);
+    let mut swatch_first: Option<gtk4::ToggleButton> = None;
+    let mut swatch_buttons: Vec<(&'static str, gtk4::ToggleButton)> = Vec::new();
+    for (name, hex) in ACCENT_PRESETS {
+        let btn = gtk4::ToggleButton::new();
+        btn.add_css_class("accent-swatch");
+        btn.add_css_class(&format!("swatch-{}", name.to_lowercase()));
+        btn.set_tooltip_text(Some(name));
+        btn.set_valign(gtk4::Align::Center);
+        btn.set_halign(gtk4::Align::Center);
+        btn.set_size_request(22, 22);
+
+        if let Some(ref first) = swatch_first {
+            btn.set_group(Some(first));
+        } else {
+            swatch_first = Some(btn.clone());
+        }
+        if cur_accent.eq_ignore_ascii_case(hex) {
+            btn.set_active(true);
+        }
+
+        let shared = shared.clone();
+        let accent_provider = accent_provider.clone();
+        let audio_viz = audio_viz.clone();
+        btn.connect_toggled(move |tb| {
+            if tb.is_active() {
+                {
+                    let mut st = shared.borrow_mut();
+                    st.config.accent_color = hex.to_string();
+                    let _ = st.config.save();
+                }
+                apply_accent_css(&accent_provider, hex);
+                audio_viz.set_color(hex);
+            }
+        });
+
+        swatch_row.append(&btn);
+        swatch_buttons.push((hex, btn));
+    }
+    vbox.append(&labeled_row("Accent color", &swatch_row));
+
+    // Smart priority overrides toggle.
+    let smart_sw = gtk4::Switch::new();
+    smart_sw.set_active(smart_overrides);
+    {
+        let shared = shared.clone();
+        smart_sw.connect_active_notify(move |sw| {
+            let mut st = shared.borrow_mut();
+            st.config.smart_overrides = sw.is_active();
+            let _ = st.config.save();
+        });
+    }
+    vbox.append(&switch_row("Smart overrides (timer / shelf)", &smart_sw));
+
+    // Live Activities toggle.
+    let live_sw = gtk4::Switch::new();
+    live_sw.set_active(ambient_ears);
+    {
+        let shared = shared.clone();
+        live_sw.connect_active_notify(move |sw| {
+            let mut st = shared.borrow_mut();
+            st.config.ambient_ears_enabled = sw.is_active();
+            let _ = st.config.save();
+        });
+    }
+    vbox.append(&switch_row("Live Activities (waves / timer)", &live_sw));
+
+    // Hardware HUD toggle (Volume / Brightness / Keyboard Backlight).
+    let hud_sw = gtk4::Switch::new();
+    hud_sw.set_active(shared.borrow().config.hud_enabled);
+    {
+        let shared = shared.clone();
+        hud_sw.connect_active_notify(move |sw| {
+            let mut st = shared.borrow_mut();
+            st.config.hud_enabled = sw.is_active();
+            let _ = st.config.save();
+        });
+    }
+    vbox.append(&switch_row("Hardware HUD (volume / brightness)", &hud_sw));
+
+    let defaults = Config::default();
+
+    // Close cooldown slider + per-slider reset.
+    let close_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 100.0, 900.0, 20.0);
+    close_scale.set_value(close_delay as f64);
+    close_scale.set_draw_value(true);
+    {
+        let shared = shared.clone();
+        close_scale.connect_value_changed(move |sc| {
+            let mut st = shared.borrow_mut();
+            st.config.hover_close_delay_ms = sc.value().round() as u64;
+            let _ = st.config.save();
+        });
+    }
+    vbox.append(&slider_row_with_reset(
+        "Close delay",
+        &close_scale,
+        defaults.hover_close_delay_ms as f64,
+    ));
+
+    // Expanded width / height sliders (live-preview while open) + per-slider resets.
+    let exp_w_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 340.0, 520.0, 10.0);
+    exp_w_scale.set_value(exp_w as f64);
+    exp_w_scale.set_draw_value(true);
+    {
+        let shared = shared.clone();
+        let pill = pill.clone();
+        let expanded_clip = expanded_clip.clone();
+        let expanded_box = expanded_box.clone();
+        exp_w_scale.connect_value_changed(move |sc| {
+            let w = sc.value().round() as i32;
+            let mut st = shared.borrow_mut();
+            st.config.notch_override.expanded_width = w;
+            let _ = st.config.save();
+            expanded_box.set_size_request(w, -1);
+            if st.island_state == IslandState::Expanded {
+                st.current_width = w as f64;
+                let h = st.current_height.round() as i32;
+                let nh = st.base_notch().1;
+                set_clip_exact_size(&expanded_clip, w, (h - nh).max(0));
+                pill.set_size_request(w, h);
+            }
+        });
+    }
+    vbox.append(&slider_row_with_reset(
+        "Open width",
+        &exp_w_scale,
+        defaults.notch_override.expanded_width as f64,
+    ));
+
+    let exp_h_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 180.0, 300.0, 5.0);
+    exp_h_scale.set_value(exp_h as f64);
+    exp_h_scale.set_draw_value(true);
+    {
+        let shared = shared.clone();
+        let pill = pill.clone();
+        let expanded_clip = expanded_clip.clone();
+        exp_h_scale.connect_value_changed(move |sc| {
+            let h = sc.value().round() as i32;
+            let mut st = shared.borrow_mut();
+            st.config.notch_override.expanded_height = h;
+            let _ = st.config.save();
+            if st.island_state == IslandState::Expanded {
+                st.current_height = h as f64;
+                let w = st.current_width.round() as i32;
+                let nh = st.base_notch().1;
+                set_clip_exact_size(&expanded_clip, w, (h - nh).max(0));
+                pill.set_size_request(w, h);
+            }
+        });
+    }
+    vbox.append(&slider_row_with_reset(
+        "Open height",
+        &exp_h_scale,
+        defaults.notch_override.expanded_height as f64,
+    ));
+
+    // Custom notch size override toggle + sliders + per-slider resets.
+    let toggle = gtk4::Switch::new();
+    toggle.set_active(override_enabled);
+    vbox.append(&switch_row("Custom notch size override", &toggle));
+
+    let (det_w, det_h) = {
+        let st = shared.borrow();
+        (st.detected_geom.width as f64, st.detected_geom.height as f64)
+    };
+
+    let width_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 140.0, 320.0, 2.0);
+    width_scale.set_value(cur_w as f64);
+    width_scale.set_draw_value(true);
+    width_scale.set_sensitive(override_enabled);
+    let (width_row, width_reset_btn) = slider_row_with_reset_handle("Notch width", &width_scale, det_w);
+    width_reset_btn.set_sensitive(override_enabled);
+    vbox.append(&width_row);
+
+    let height_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 24.0, 72.0, 1.0);
+    height_scale.set_value(cur_h as f64);
+    height_scale.set_draw_value(true);
+    height_scale.set_sensitive(override_enabled);
+    let (height_row, height_reset_btn) = slider_row_with_reset_handle("Notch height", &height_scale, det_h);
+    height_reset_btn.set_sensitive(override_enabled);
+    vbox.append(&height_row);
+
+    {
+        let shared = shared.clone();
+        let width_scale = width_scale.clone();
+        let height_scale = height_scale.clone();
+        let width_reset_btn = width_reset_btn.clone();
+        let height_reset_btn = height_reset_btn.clone();
+        let window = window.clone();
+        let ambient_row = ambient_row.clone();
+        toggle.connect_active_notify(move |sw| {
+            let active = sw.is_active();
+            width_scale.set_sensitive(active);
+            height_scale.set_sensitive(active);
+            width_reset_btn.set_sensitive(active);
+            height_reset_btn.set_sensitive(active);
+            let mut st = shared.borrow_mut();
+            st.config.notch_override.enabled = active;
+            let _ = st.config.save();
+            let (_, nh, top) = st.base_notch();
+            ambient_row.set_height_request(nh);
+            window.set_margin(Edge::Top, top);
+        });
+    }
+
+    {
+        let shared = shared.clone();
+        let pill = pill.clone();
+        width_scale.connect_value_changed(move |sc| {
+            let mut st = shared.borrow_mut();
+            st.config.notch_override.width = sc.value().round() as i32;
+            let _ = st.config.save();
+            if st.island_state == IslandState::Idle {
+                let (w, h, _) = st.base_notch();
+                pill.set_size_request(w, h);
+            }
+        });
+    }
+
+    {
+        let shared = shared.clone();
+        let ambient_row = ambient_row.clone();
+        height_scale.connect_value_changed(move |sc| {
+            let mut st = shared.borrow_mut();
+            let h = sc.value().round() as i32;
+            st.config.notch_override.height = h;
+            let _ = st.config.save();
+            ambient_row.set_height_request(h);
+        });
+    }
+
+    // Bottom footer row: Quit on the left, Reset Settings on the right.
+    let footer_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    footer_row.set_margin_top(6);
+
+    let quit_btn = gtk4::Button::with_label("Quit");
+    quit_btn.add_css_class("pill-btn");
+    quit_btn.add_css_class("danger-btn");
+    quit_btn.set_halign(gtk4::Align::Start);
+    {
+        let app = app.clone();
+        quit_btn.connect_clicked(move |_| app.quit());
+    }
+
+    let spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+
+    let reset_all_btn = gtk4::Button::with_label("Reset Settings");
+    reset_all_btn.add_css_class("pill-btn");
+    reset_all_btn.set_halign(gtk4::Align::End);
+    {
+        let shared = shared.clone();
+        let smart_sw = smart_sw.clone();
+        let live_sw = live_sw.clone();
+        let hud_sw = hud_sw.clone();
+        let accent_provider = accent_provider.clone();
+        let audio_viz = audio_viz.clone();
+        let close_scale = close_scale.clone();
+        let exp_w_scale = exp_w_scale.clone();
+        let exp_h_scale = exp_h_scale.clone();
+        let toggle = toggle.clone();
+        let width_scale = width_scale.clone();
+        let height_scale = height_scale.clone();
+        reset_all_btn.connect_clicked(move |_| {
+            let defs = Config::default();
+            let (dw, dh) = {
+                let mut st = shared.borrow_mut();
+                st.config = defs.clone();
+                let _ = st.config.save();
+                (st.detected_geom.width as f64, st.detected_geom.height as f64)
+            };
+            for (m, tb) in &seg_buttons {
+                if *m == defs.default_module {
+                    tb.set_active(true);
+                }
+            }
+            for (hex, tb) in &swatch_buttons {
+                if hex.eq_ignore_ascii_case(&defs.accent_color) {
+                    tb.set_active(true);
+                }
+            }
+            apply_accent_css(&accent_provider, &defs.accent_color);
+            audio_viz.set_color(&defs.accent_color);
+            smart_sw.set_active(defs.smart_overrides);
+            live_sw.set_active(defs.ambient_ears_enabled);
+            hud_sw.set_active(defs.hud_enabled);
+            close_scale.set_value(defs.hover_close_delay_ms as f64);
+            exp_w_scale.set_value(defs.notch_override.expanded_width as f64);
+            exp_h_scale.set_value(defs.notch_override.expanded_height as f64);
+            toggle.set_active(false);
+            width_scale.set_value(dw);
+            height_scale.set_value(dh);
+        });
+    }
+
+    footer_row.append(&quit_btn);
+    footer_row.append(&spacer);
+    footer_row.append(&reset_all_btn);
+    vbox.append(&footer_row);
+
+    vbox
+}
+
+fn slider_row_with_reset(name: &str, scale: &gtk4::Scale, default_val: f64) -> gtk4::Box {
+    slider_row_with_reset_handle(name, scale, default_val).0
+}
+
+fn slider_row_with_reset_handle(
+    name: &str,
+    scale: &gtk4::Scale,
+    default_val: f64,
+) -> (gtk4::Box, gtk4::Button) {
+    let row = labeled_row(name, scale);
+    let reset = gtk4::Button::from_icon_name("edit-undo-symbolic");
+    reset.add_css_class("slider-reset-btn");
+    reset.set_valign(gtk4::Align::Center);
+    reset.set_tooltip_text(Some("Reset to default"));
+    let sc = scale.clone();
+    reset.connect_clicked(move |_| sc.set_value(default_val));
+    row.append(&reset);
+    (row, reset)
+}
+
+fn switch_row(label: &str, sw: &gtk4::Switch) -> gtk4::Box {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let lbl = gtk4::Label::new(Some(label));
+    lbl.set_hexpand(true);
+    lbl.set_halign(gtk4::Align::Start);
+    sw.set_valign(gtk4::Align::Center);
+    row.append(&lbl);
+    row.append(sw);
+    row
+}
+
+fn labeled_row(name: &str, widget: &impl IsA<gtk4::Widget>) -> gtk4::Box {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let lbl = gtk4::Label::new(Some(name));
+    lbl.set_width_chars(12);
+    lbl.set_halign(gtk4::Align::Start);
+    widget.set_hexpand(true);
+    row.append(&lbl);
+    row.append(widget);
+    row
+}
