@@ -328,34 +328,43 @@ pub struct MediaViews {
 
 impl MediaViews {
     pub fn build(backend: MediaBackend) -> Self {
-        let page = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+        let page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         page.set_vexpand(true);
-        page.set_valign(gtk4::Align::Center);
-        page.set_margin_top(2);
+        page.set_hexpand(true);
+        page.set_valign(gtk4::Align::Fill);
+        page.set_halign(gtk4::Align::Fill);
 
-        // Top row: album art + track info + transport controls.
-        let top_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        // Cohesive full-height card keeping the minimalist layout while killing top/bottom dead space.
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        card.add_css_class("media-card");
+        card.set_vexpand(true);
+        card.set_hexpand(true);
+        card.set_valign(gtk4::Align::Fill);
+
+        // Top row: larger 84x84 album art + track info + transport controls.
+        let top_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 14);
+        top_row.set_vexpand(true);
         top_row.set_valign(gtk4::Align::Center);
 
         let art_frame = gtk4::Overlay::new();
         art_frame.add_css_class("media-art-frame");
-        art_frame.set_size_request(72, 72);
+        art_frame.set_size_request(84, 84);
         art_frame.set_overflow(gtk4::Overflow::Hidden);
 
         let art_fallback = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
         art_fallback.add_css_class("media-art-fallback");
-        art_fallback.set_pixel_size(26);
-        art_fallback.set_size_request(72, 72);
+        art_fallback.set_pixel_size(30);
+        art_fallback.set_size_request(84, 84);
 
         let art_picture = gtk4::Picture::new();
         art_picture.set_content_fit(gtk4::ContentFit::Cover);
-        art_picture.set_size_request(72, 72);
+        art_picture.set_size_request(84, 84);
         art_picture.set_visible(false);
 
         art_frame.set_child(Some(&art_fallback));
         art_frame.add_overlay(&art_picture);
 
-        let info_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        let info_col = gtk4::Box::new(gtk4::Orientation::Vertical, 3);
         info_col.set_hexpand(true);
         info_col.set_valign(gtk4::Align::Center);
 
@@ -363,16 +372,16 @@ impl MediaViews {
         title_label.add_css_class("media-title");
         title_label.set_halign(gtk4::Align::Start);
         title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        title_label.set_max_width_chars(28);
+        title_label.set_max_width_chars(26);
 
         let artist_label = gtk4::Label::new(Some("Play music or a video to control it here"));
         artist_label.add_css_class("media-artist");
         artist_label.set_halign(gtk4::Align::Start);
         artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        artist_label.set_max_width_chars(32);
+        artist_label.set_max_width_chars(30);
 
-        let controls = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-        controls.set_margin_top(6);
+        let controls = gtk4::Box::new(gtk4::Orientation::Horizontal, 9);
+        controls.set_margin_top(8);
         controls.set_valign(gtk4::Align::Center);
 
         let prev_btn = gtk4::Button::from_icon_name("media-skip-backward-symbolic");
@@ -421,8 +430,9 @@ impl MediaViews {
         scrub_row.append(&scrub_scale);
         scrub_row.append(&len_label);
 
-        page.append(&top_row);
-        page.append(&scrub_row);
+        card.append(&top_row);
+        card.append(&scrub_row);
+        page.append(&card);
 
         // Left ambient ear miniature album art.
         let ear_art = gtk4::Picture::new();

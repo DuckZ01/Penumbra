@@ -158,9 +158,16 @@ button.menu-tile:active {
 }
 
 /* Media Player */
+.media-card {
+    background: #0d0d0d;
+    border: none;
+    border-radius: 14px;
+    padding: 12px 14px 10px 14px;
+}
+
 .media-art-frame {
-    border-radius: 12px;
-    background: #141414;
+    border-radius: 11px;
+    background: #171717;
     border: none;
 }
 
