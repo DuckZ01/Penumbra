@@ -11,13 +11,12 @@ window.penumbra-window *:drop(active) {
     background-color: #000000;
     color: #f4f4f6;
     border-radius: 16px;
-    border: 1px solid transparent;
+    border: none;
     transition: border-color 180ms ease;
 }
 
 .penumbra-pill.idle {
     background-color: transparent;
-    border-color: transparent;
 }
 
 .penumbra-pill.flush-notch {
@@ -25,17 +24,13 @@ window.penumbra-window *:drop(active) {
     border-top-right-radius: 0px;
     border-bottom-left-radius: 14px;
     border-bottom-right-radius: 14px;
-    border-top: none;
-}
-
-.penumbra-pill.ambient {
-    border-color: rgba(255, 255, 255, 0.08);
 }
 
 .penumbra-pill.expanded {
     border-bottom-left-radius: 24px;
     border-bottom-right-radius: 24px;
-    border-color: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-top: none;
 }
 
 .ambient-row {
