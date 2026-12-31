@@ -211,7 +211,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     ear_timer_icon.set_pixel_size(15);
     ear_timer_icon.set_visible(false);
 
-    left_ear.append(&hud_views.left_icon);
+    left_ear.append(&hud_views.left_stack);
     left_ear.append(&ear_art_frame);
     left_ear.append(&ear_timer_icon);
 

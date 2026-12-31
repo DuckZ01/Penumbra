@@ -34,7 +34,7 @@ struct HudInternal {
 /// triggering a sleek Live Activity bar + percentage readout whenever either changes.
 #[derive(Clone)]
 pub struct HudViews {
-    pub left_icon: gtk4::Image,
+    pub left_stack: gtk4::Stack,
     pub right_box: gtk4::Box,
     right_bar: gtk4::DrawingArea,
     pct_label: gtk4::Label,
@@ -58,10 +58,30 @@ impl HudViews {
             thread::spawn(move || hud_watcher(state_bg));
         }
 
-        let left_icon = gtk4::Image::from_icon_name("audio-volume-high-symbolic");
-        left_icon.add_css_class("hud-icon");
-        left_icon.set_pixel_size(15);
-        left_icon.set_visible(false);
+        // Crossfading icon stack so volume/brightness icon transitions smoothly fade
+        // between states instead of harshly snapping when holding a key down.
+        let left_stack = gtk4::Stack::new();
+        left_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+        left_stack.set_transition_duration(160);
+        left_stack.set_hhomogeneous(true);
+        left_stack.set_vhomogeneous(true);
+        left_stack.set_valign(gtk4::Align::Center);
+        left_stack.set_visible(false);
+
+        for (key, icon_name, css_cls) in [
+            ("vol-muted", "audio-volume-muted-symbolic", "hud-muted"),
+            ("vol-low", "audio-volume-low-symbolic", "hud-vol"),
+            ("vol-med", "audio-volume-medium-symbolic", "hud-vol"),
+            ("vol-high", "audio-volume-high-symbolic", "hud-vol"),
+            ("brightness", "display-brightness-symbolic", "hud-bright"),
+        ] {
+            let img = gtk4::Image::from_icon_name(icon_name);
+            img.add_css_class("hud-icon");
+            img.add_css_class(css_cls);
+            img.set_pixel_size(15);
+            left_stack.add_named(&img, Some(key));
+        }
+        left_stack.set_visible_child_name("vol-high");
 
         let right_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         right_box.set_valign(gtk4::Align::Center);
@@ -146,7 +166,7 @@ impl HudViews {
         }
 
         Self {
-            left_icon,
+            left_stack,
             right_box,
             right_bar,
             pct_label,
@@ -169,40 +189,29 @@ impl HudViews {
     }
 
     pub fn apply_snapshot(&self, snap: &HudSnapshot, show: bool) {
-        self.left_icon.set_visible(show);
+        self.left_stack.set_visible(show);
         self.right_box.set_visible(show);
         if !show {
             return;
         }
 
-        let icon_name = match snap.kind {
+        let icon_key = match snap.kind {
             HudKind::Volume => {
                 if snap.muted || snap.fraction <= 0.005 {
-                    "audio-volume-muted-symbolic"
+                    "vol-muted"
                 } else if snap.fraction < 0.35 {
-                    "audio-volume-low-symbolic"
+                    "vol-low"
                 } else if snap.fraction < 0.70 {
-                    "audio-volume-medium-symbolic"
+                    "vol-med"
                 } else {
-                    "audio-volume-high-symbolic"
+                    "vol-high"
                 }
             }
-            HudKind::Brightness => "display-brightness-symbolic",
+            HudKind::Brightness => "brightness",
         };
-        self.left_icon.set_icon_name(Some(icon_name));
-
-        for cls in ["hud-vol", "hud-muted", "hud-bright"] {
-            self.left_icon.remove_css_class(cls);
+        if self.left_stack.visible_child_name().as_deref() != Some(icon_key) {
+            self.left_stack.set_visible_child_name(icon_key);
         }
-        let cls = if snap.muted {
-            "hud-muted"
-        } else {
-            match snap.kind {
-                HudKind::Volume => "hud-vol",
-                HudKind::Brightness => "hud-bright",
-            }
-        };
-        self.left_icon.add_css_class(cls);
 
         let target = if snap.muted { 0.0 } else { snap.fraction };
         let pct = (target * 100.0).round() as i32;
