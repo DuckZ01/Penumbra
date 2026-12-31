@@ -209,6 +209,11 @@ button.menu-tile:active {
     color: @penumbra_accent_fg;
 }
 
+.media-ctrl-btn:disabled,
+.media-play-btn:disabled {
+    opacity: 0.4;
+}
+
 .media-time {
     font-family: monospace;
     font-size: 10px;
@@ -405,7 +410,9 @@ scale.media-scrub:active slider {
 }
 
 .timer-start-btn:disabled {
-    opacity: 0.35;
+    background: #1a1a1a;
+    color: rgba(255, 255, 255, 0.32);
+    opacity: 1;
 }
 
 .timer-reset-btn {
@@ -431,6 +438,12 @@ scale.media-scrub:active slider {
     border-radius: 14px;
     background: #0d0d0d;
     border: none;
+}
+
+.camera-live-dot {
+    background: #4ade80;
+    border-radius: 50%;
+    box-shadow: 0 0 6px rgba(74, 222, 128, 0.85);
 }
 
 .camera-error-icon {
@@ -488,6 +501,22 @@ scale.media-scrub:active slider {
 }
 
 /* Clipboard */
+.clip-empty-card {
+    background: #0d0d0d;
+    border-radius: 14px;
+    padding: 12px;
+}
+
+.clip-empty-icon {
+    color: rgba(255, 255, 255, 0.36);
+}
+
+.clip-empty-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.72);
+}
+
 .clip-row {
     background: #141414;
     color: rgba(255, 255, 255, 0.86);
@@ -519,13 +548,26 @@ scale.media-scrub:active slider {
     color: rgba(255, 255, 255, 0.82);
 }
 
-/* Restyle GtkSwitch completely (removes default libadwaita cyan/teal) */
+.settings-card {
+    background: #0d0d0d;
+    border: none;
+    border-radius: 13px;
+    padding: 10px 12px;
+}
+
+.slider-val {
+    font-family: monospace;
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.52);
+}
+
+/* Restyle GtkSwitch completely (slimmer, removes default libadwaita cyan/teal) */
 window.penumbra-window switch {
     background: #1c1c1c;
     border: none;
     border-radius: 999px;
-    min-width: 36px;
-    min-height: 20px;
+    min-width: 34px;
+    min-height: 18px;
     padding: 2px;
     transition: background-color 160ms ease;
 }
@@ -538,10 +580,10 @@ window.penumbra-window switch > slider {
     background: #d4d4d8;
     border: none;
     border-radius: 50%;
-    min-width: 16px;
-    min-height: 16px;
+    min-width: 14px;
+    min-height: 14px;
     margin: 0px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
     transition: background-color 160ms ease;
 }
 
@@ -549,24 +591,31 @@ window.penumbra-window switch:checked > slider {
     background: @penumbra_accent_fg;
 }
 
-/* Restyle Settings GtkScale sliders to match accent + dark theme */
+/* Restyle Settings GtkScale sliders: razor-sharp 4px trough + inline value */
+window.penumbra-window scale:not(.media-scrub) {
+    padding: 4px 0;
+    min-height: 18px;
+}
+
 window.penumbra-window scale:not(.media-scrub) trough {
-    min-height: 3px;
+    min-height: 4px;
+    padding: 0px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.14);
     border: none;
 }
 
 window.penumbra-window scale:not(.media-scrub) highlight {
-    min-height: 3px;
+    min-height: 4px;
+    padding: 0px;
     border-radius: 999px;
     background: @penumbra_accent;
     border: none;
 }
 
 window.penumbra-window scale:not(.media-scrub) slider {
-    min-width: 12px;
-    min-height: 12px;
+    min-width: 11px;
+    min-height: 11px;
     margin: 0px;
     padding: 0px;
     border-radius: 50%;
@@ -576,7 +625,7 @@ window.penumbra-window scale:not(.media-scrub) slider {
 }
 
 button.seg-btn {
-    background: #141414;
+    background: #161616;
     color: rgba(255, 255, 255, 0.72);
     border: none;
     border-radius: 9px;
@@ -588,7 +637,7 @@ button.seg-btn {
 }
 
 button.seg-btn:hover {
-    background: #1f1f1f;
+    background: #222222;
     color: #ffffff;
 }
 
@@ -597,7 +646,7 @@ button.seg-btn:checked {
     color: @penumbra_accent_fg;
 }
 
-/* Compact 18px accent swatches with crisp offset ring indicator */
+/* Compact 18px accent swatches with crisp dark gap + white ring on selected */
 button.accent-swatch {
     min-width: 18px;
     min-height: 18px;
@@ -609,7 +658,7 @@ button.accent-swatch {
 }
 
 button.accent-swatch:checked {
-    box-shadow: 0 0 0 2px #000000, 0 0 0 3.5px #ffffff;
+    box-shadow: 0 0 0 2.5px #0d0d0d, 0 0 0 4px rgba(255, 255, 255, 0.92);
 }
 
 button.accent-swatch.swatch-white  { background: #f4f4f6; }

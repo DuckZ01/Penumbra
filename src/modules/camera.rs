@@ -52,17 +52,27 @@ impl CameraViews {
         stack.set_vexpand(true);
         stack.set_hexpand(true);
 
-        // Live preview view.
-        let preview_frame = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        preview_frame.add_css_class("camera-frame");
-        preview_frame.set_halign(gtk4::Align::Center);
-        preview_frame.set_valign(gtk4::Align::Center);
-        preview_frame.set_overflow(gtk4::Overflow::Hidden);
+        // Live preview view: wide rounded viewport with ContentFit::Cover (no stretching)
+        // and a subtle green live indicator dot in the top-right corner.
+        let preview_overlay = gtk4::Overlay::new();
+        preview_overlay.add_css_class("camera-frame");
+        preview_overlay.set_halign(gtk4::Align::Center);
+        preview_overlay.set_valign(gtk4::Align::Center);
+        preview_overlay.set_overflow(gtk4::Overflow::Hidden);
 
         let picture = gtk4::Picture::new();
         picture.set_content_fit(gtk4::ContentFit::Cover);
-        picture.set_size_request(224, 168);
-        preview_frame.append(&picture);
+        picture.set_size_request(296, 156);
+        preview_overlay.set_child(Some(&picture));
+
+        let live_dot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        live_dot.add_css_class("camera-live-dot");
+        live_dot.set_size_request(7, 7);
+        live_dot.set_halign(gtk4::Align::End);
+        live_dot.set_valign(gtk4::Align::Start);
+        live_dot.set_margin_top(8);
+        live_dot.set_margin_end(8);
+        preview_overlay.add_overlay(&live_dot);
 
         // Loading view.
         let loading_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
@@ -97,7 +107,7 @@ impl CameraViews {
         error_box.append(&retry_btn);
 
         stack.add_named(&loading_box, Some("loading"));
-        stack.add_named(&preview_frame, Some("preview"));
+        stack.add_named(&preview_overlay, Some("preview"));
         stack.add_named(&error_box, Some("error"));
         stack.set_visible_child_name("loading");
         page.append(&stack);

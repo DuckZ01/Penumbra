@@ -1021,6 +1021,9 @@ fn build_settings_page(
     hw_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     vbox.append(&hw_label);
 
+    // --- Section 1: Appearance & Default View ---
+    let card_general = settings_card();
+
     // Inline segmented default-view picker (2x3 grid covering all 6 modules).
     let seg_grid = gtk4::Grid::new();
     seg_grid.set_row_spacing(5);
@@ -1066,17 +1069,17 @@ fn build_settings_page(
     let default_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
     let default_lbl = gtk4::Label::new(Some("Default view"));
     default_lbl.add_css_class("settings-label");
-    default_lbl.set_width_chars(12);
+    default_lbl.set_width_chars(11);
     default_lbl.set_halign(gtk4::Align::Start);
     default_lbl.set_valign(gtk4::Align::Start);
     default_lbl.set_margin_top(5);
     default_row.append(&default_lbl);
     default_row.append(&seg_grid);
-    vbox.append(&default_row);
+    card_general.append(&default_row);
 
     // Accent color swatches (applies live to UI accents + music waves/icon).
     let cur_accent = shared.borrow().config.accent_color.clone();
-    let swatch_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 9);
+    let swatch_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
     swatch_row.set_valign(gtk4::Align::Center);
     swatch_row.set_margin_start(2);
     let mut swatch_first: Option<gtk4::ToggleButton> = None;
@@ -1117,9 +1120,12 @@ fn build_settings_page(
         swatch_row.append(&btn);
         swatch_buttons.push((hex, btn));
     }
-    vbox.append(&labeled_row("Accent color", &swatch_row));
+    card_general.append(&labeled_row("Accent color", &swatch_row));
+    vbox.append(&card_general);
 
-    // Smart priority overrides toggle.
+    // --- Section 2: Behavior Toggles ---
+    let card_toggles = settings_card();
+
     let smart_sw = gtk4::Switch::new();
     smart_sw.set_active(smart_overrides);
     {
@@ -1130,9 +1136,8 @@ fn build_settings_page(
             let _ = st.config.save();
         });
     }
-    vbox.append(&switch_row("Smart overrides (timer / shelf)", &smart_sw));
+    card_toggles.append(&switch_row("Smart overrides (timer / shelf)", &smart_sw));
 
-    // Live Activities toggle.
     let live_sw = gtk4::Switch::new();
     live_sw.set_active(ambient_ears);
     {
@@ -1143,9 +1148,8 @@ fn build_settings_page(
             let _ = st.config.save();
         });
     }
-    vbox.append(&switch_row("Live Activities (waves / timer)", &live_sw));
+    card_toggles.append(&switch_row("Live Activities (waves / timer)", &live_sw));
 
-    // Hardware HUD toggle (Volume / Brightness / Keyboard Backlight).
     let hud_sw = gtk4::Switch::new();
     hud_sw.set_active(shared.borrow().config.hud_enabled);
     {
@@ -1156,14 +1160,16 @@ fn build_settings_page(
             let _ = st.config.save();
         });
     }
-    vbox.append(&switch_row("Hardware HUD (volume / brightness)", &hud_sw));
+    card_toggles.append(&switch_row("Hardware HUD (volume / brightness)", &hud_sw));
+    vbox.append(&card_toggles);
 
+    // --- Section 3: Sizing & Timing Sliders (compact inline value + reset) ---
+    let card_sizing = settings_card();
     let defaults = Config::default();
 
-    // Close cooldown slider + per-slider reset.
     let close_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 100.0, 900.0, 20.0);
     close_scale.set_value(close_delay as f64);
-    close_scale.set_draw_value(true);
+    close_scale.set_draw_value(false);
     {
         let shared = shared.clone();
         close_scale.connect_value_changed(move |sc| {
@@ -1172,16 +1178,16 @@ fn build_settings_page(
             let _ = st.config.save();
         });
     }
-    vbox.append(&slider_row_with_reset(
+    card_sizing.append(&slider_row_with_reset(
         "Close delay",
         &close_scale,
         defaults.hover_close_delay_ms as f64,
+        "ms",
     ));
 
-    // Expanded width / height sliders (live-preview while open) + per-slider resets.
     let exp_w_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 340.0, 520.0, 10.0);
     exp_w_scale.set_value(exp_w as f64);
-    exp_w_scale.set_draw_value(true);
+    exp_w_scale.set_draw_value(false);
     {
         let shared = shared.clone();
         let pill = pill.clone();
@@ -1202,15 +1208,16 @@ fn build_settings_page(
             }
         });
     }
-    vbox.append(&slider_row_with_reset(
+    card_sizing.append(&slider_row_with_reset(
         "Open width",
         &exp_w_scale,
         defaults.notch_override.expanded_width as f64,
+        "px",
     ));
 
     let exp_h_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 180.0, 300.0, 5.0);
     exp_h_scale.set_value(exp_h as f64);
-    exp_h_scale.set_draw_value(true);
+    exp_h_scale.set_draw_value(false);
     {
         let shared = shared.clone();
         let pill = pill.clone();
@@ -1229,16 +1236,16 @@ fn build_settings_page(
             }
         });
     }
-    vbox.append(&slider_row_with_reset(
+    card_sizing.append(&slider_row_with_reset(
         "Open height",
         &exp_h_scale,
         defaults.notch_override.expanded_height as f64,
+        "px",
     ));
 
-    // Custom notch size override toggle + sliders + per-slider resets.
     let toggle = gtk4::Switch::new();
     toggle.set_active(override_enabled);
-    vbox.append(&switch_row("Custom notch size override", &toggle));
+    card_sizing.append(&switch_row("Custom notch size override", &toggle));
 
     let (det_w, det_h) = {
         let st = shared.borrow();
@@ -1247,19 +1254,22 @@ fn build_settings_page(
 
     let width_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 140.0, 320.0, 2.0);
     width_scale.set_value(cur_w as f64);
-    width_scale.set_draw_value(true);
+    width_scale.set_draw_value(false);
     width_scale.set_sensitive(override_enabled);
-    let (width_row, width_reset_btn) = slider_row_with_reset_handle("Notch width", &width_scale, det_w);
+    let (width_row, width_reset_btn) =
+        slider_row_with_reset_handle("Notch width", &width_scale, det_w, "px");
     width_reset_btn.set_sensitive(override_enabled);
-    vbox.append(&width_row);
+    card_sizing.append(&width_row);
 
     let height_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 24.0, 72.0, 1.0);
     height_scale.set_value(cur_h as f64);
-    height_scale.set_draw_value(true);
+    height_scale.set_draw_value(false);
     height_scale.set_sensitive(override_enabled);
-    let (height_row, height_reset_btn) = slider_row_with_reset_handle("Notch height", &height_scale, det_h);
+    let (height_row, height_reset_btn) =
+        slider_row_with_reset_handle("Notch height", &height_scale, det_h, "px");
     height_reset_btn.set_sensitive(override_enabled);
-    vbox.append(&height_row);
+    card_sizing.append(&height_row);
+    vbox.append(&card_sizing);
 
     {
         let shared = shared.clone();
@@ -1382,22 +1392,49 @@ fn build_settings_page(
     vbox
 }
 
-fn slider_row_with_reset(name: &str, scale: &gtk4::Scale, default_val: f64) -> gtk4::Box {
-    slider_row_with_reset_handle(name, scale, default_val).0
+fn settings_card() -> gtk4::Box {
+    let card = gtk4::Box::new(gtk4::Orientation::Vertical, 9);
+    card.add_css_class("settings-card");
+    card
+}
+
+fn slider_row_with_reset(
+    name: &str,
+    scale: &gtk4::Scale,
+    default_val: f64,
+    unit: &'static str,
+) -> gtk4::Box {
+    slider_row_with_reset_handle(name, scale, default_val, unit).0
 }
 
 fn slider_row_with_reset_handle(
     name: &str,
     scale: &gtk4::Scale,
     default_val: f64,
+    unit: &'static str,
 ) -> (gtk4::Box, gtk4::Button) {
     let row = labeled_row(name, scale);
+
+    let val_lbl = gtk4::Label::new(Some(&format!("{}{}", scale.value().round() as i32, unit)));
+    val_lbl.add_css_class("slider-val");
+    val_lbl.set_width_chars(5);
+    val_lbl.set_xalign(1.0);
+    val_lbl.set_valign(gtk4::Align::Center);
+    {
+        let val_lbl = val_lbl.clone();
+        scale.connect_value_changed(move |sc| {
+            val_lbl.set_text(&format!("{}{}", sc.value().round() as i32, unit));
+        });
+    }
+
     let reset = gtk4::Button::from_icon_name("edit-undo-symbolic");
     reset.add_css_class("slider-reset-btn");
     reset.set_valign(gtk4::Align::Center);
     reset.set_tooltip_text(Some("Reset to default"));
     let sc = scale.clone();
     reset.connect_clicked(move |_| sc.set_value(default_val));
+
+    row.append(&val_lbl);
     row.append(&reset);
     (row, reset)
 }
@@ -1418,7 +1455,7 @@ fn labeled_row(name: &str, widget: &impl IsA<gtk4::Widget>) -> gtk4::Box {
     let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
     let lbl = gtk4::Label::new(Some(name));
     lbl.add_css_class("settings-label");
-    lbl.set_width_chars(12);
+    lbl.set_width_chars(11);
     lbl.set_halign(gtk4::Align::Start);
     widget.set_hexpand(true);
     row.append(&lbl);

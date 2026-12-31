@@ -34,6 +34,7 @@ impl ClipboardViews {
         page.set_hexpand(true);
 
         let top_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        top_bar.set_visible(false);
         let hint_lbl = gtk4::Label::new(Some("Click any entry to copy"));
         hint_lbl.add_css_class("shelf-hint");
         hint_lbl.set_halign(gtk4::Align::Start);
@@ -41,7 +42,6 @@ impl ClipboardViews {
 
         let clear_btn = gtk4::Button::with_label("Clear");
         clear_btn.add_css_class("pill-btn");
-        clear_btn.set_visible(false);
 
         top_bar.append(&hint_lbl);
         top_bar.append(&clear_btn);
@@ -57,7 +57,40 @@ impl ClipboardViews {
             .hexpand(true)
             .child(&list_box)
             .build();
-        page.append(&scroller);
+
+        // Styled empty-state card matching File Shelf's visual language.
+        let empty_card = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
+        empty_card.add_css_class("clip-empty-card");
+        empty_card.set_vexpand(true);
+        empty_card.set_hexpand(true);
+        empty_card.set_valign(gtk4::Align::Fill);
+        empty_card.set_halign(gtk4::Align::Fill);
+
+        let empty_icon = gtk4::Image::from_icon_name("edit-paste-symbolic");
+        empty_icon.add_css_class("clip-empty-icon");
+        empty_icon.set_pixel_size(22);
+        empty_icon.set_vexpand(true);
+        empty_icon.set_valign(gtk4::Align::End);
+
+        let empty_title = gtk4::Label::new(Some("Clipboard is empty"));
+        empty_title.add_css_class("clip-empty-title");
+
+        let empty_sub = gtk4::Label::new(Some("Copy text anywhere to save it here"));
+        empty_sub.add_css_class("shelf-drop-label");
+        empty_sub.set_vexpand(true);
+        empty_sub.set_valign(gtk4::Align::Start);
+
+        empty_card.append(&empty_icon);
+        empty_card.append(&empty_title);
+        empty_card.append(&empty_sub);
+
+        let content_stack = gtk4::Stack::new();
+        content_stack.set_vexpand(true);
+        content_stack.set_hexpand(true);
+        content_stack.add_named(&empty_card, Some("empty"));
+        content_stack.add_named(&scroller, Some("items"));
+        content_stack.set_visible_child_name("empty");
+        page.append(&content_stack);
 
         // Clear history button.
         {
@@ -74,14 +107,16 @@ impl ClipboardViews {
         {
             let shared = shared.clone();
             let list_weak = list_box.downgrade();
-            let clear_weak = clear_btn.downgrade();
+            let top_weak = top_bar.downgrade();
+            let stack_weak = content_stack.downgrade();
             let hint_weak = hint_lbl.downgrade();
             let mut last_ver = u64::MAX;
 
             glib::timeout_add_local(Duration::from_millis(300), move || {
-                let (Some(list_box), Some(clear_btn), Some(hint_lbl)) = (
+                let (Some(list_box), Some(top_bar), Some(content_stack), Some(hint_lbl)) = (
                     list_weak.upgrade(),
-                    clear_weak.upgrade(),
+                    top_weak.upgrade(),
+                    stack_weak.upgrade(),
                     hint_weak.upgrade(),
                 ) else {
                     return glib::ControlFlow::Break;
@@ -102,15 +137,12 @@ impl ClipboardViews {
                     while let Some(child) = list_box.first_child() {
                         list_box.remove(&child);
                     }
-                    clear_btn.set_visible(!items.is_empty());
+                    top_bar.set_visible(!items.is_empty());
 
                     if items.is_empty() {
-                        let empty = gtk4::Label::new(Some("Copy some text to see it here"));
-                        empty.add_css_class("placeholder-body");
-                        empty.set_vexpand(true);
-                        empty.set_valign(gtk4::Align::Center);
-                        list_box.append(&empty);
+                        content_stack.set_visible_child_name("empty");
                     } else {
+                        content_stack.set_visible_child_name("items");
                         for entry in items {
                             let preview = entry
                                 .lines()

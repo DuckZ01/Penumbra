@@ -316,7 +316,9 @@ pub struct MediaViews {
     art_fallback: gtk4::Image,
     title_label: gtk4::Label,
     artist_label: gtk4::Label,
+    prev_btn: gtk4::Button,
     play_btn: gtk4::Button,
+    next_btn: gtk4::Button,
     scrub_scale: gtk4::Scale,
     pos_label: gtk4::Label,
     len_label: gtk4::Label,
@@ -468,7 +470,9 @@ impl MediaViews {
             art_fallback,
             title_label,
             artist_label,
+            prev_btn,
             play_btn,
+            next_btn,
             scrub_scale,
             pos_label,
             len_label,
@@ -483,6 +487,9 @@ impl MediaViews {
             self.artist_label
                 .set_text("Play music or a video to control it here");
             self.play_btn.set_icon_name("media-playback-start-symbolic");
+            self.prev_btn.set_sensitive(false);
+            self.play_btn.set_sensitive(false);
+            self.next_btn.set_sensitive(false);
             self.pos_label.set_text("0:00");
             self.len_label.set_text("0:00");
             self.scrub_scale.set_sensitive(false);
@@ -493,6 +500,10 @@ impl MediaViews {
             self.last_art_url.borrow_mut().clear();
             return;
         }
+
+        self.prev_btn.set_sensitive(true);
+        self.play_btn.set_sensitive(true);
+        self.next_btn.set_sensitive(true);
 
         self.title_label.set_text(&snap.title);
         let subtitle = if snap.artist.eq_ignore_ascii_case(&snap.player_name) {
