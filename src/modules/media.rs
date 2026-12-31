@@ -471,10 +471,14 @@ impl MediaViews {
         vol_row.append(&vol_scale);
         vol_row.append(&vol_pct_label);
 
+        let bottom_bars = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        bottom_bars.set_valign(gtk4::Align::End);
+        bottom_bars.append(&scrub_row);
+        bottom_bars.append(&vol_row);
+
         right_col.append(&title_box);
-        right_col.append(&scrub_row);
         right_col.append(&controls);
-        right_col.append(&vol_row);
+        right_col.append(&bottom_bars);
 
         card.append(&art_frame);
         card.append(&right_col);
@@ -569,11 +573,11 @@ impl MediaViews {
     /// Dynamically sizes the full-height square album art to match the card height
     /// for the current Open height.
     pub fn update_for_content_height(&self, content_h: i32) {
-        let size = (content_h - 42).clamp(96, 184);
+        let size = (content_h - 36).clamp(96, 196);
         self.art_frame.set_size_request(size, size);
         self.art_picture.set_size_request(size, size);
         self.art_fallback.set_size_request(size, size);
-        self.art_fallback.set_pixel_size((size / 3).clamp(28, 56));
+        self.art_fallback.set_pixel_size((size / 3).clamp(28, 58));
     }
 
     pub fn apply_snapshot(&self, snap: &MediaSnapshot) {
