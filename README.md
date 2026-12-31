@@ -7,7 +7,7 @@ Penumbra hugs the physical MacBook notch cutout (and falls back cleanly to a top
 ## Features
 
 - **Hardware-Aware Notch Geometry**: Auto-detects Apple Silicon MacBook models (13"/15" Air, 14"/16" Pro) from `/sys/firmware/devicetree/base/model` and monitor scale factor, with manual width/height overrides in Settings. Completely transparent when idle so it disappears into the physical cutout.
-- **Live Activities**: Widens smoothly around the notch when media is playing (album art + real-time PipeWire audio bars), a timer is running (clock icon + live countdown), or when volume/brightness changes (smooth 60fps progress bar + percentage).
+- **Live Activities**: Widens smoothly around the notch when media is playing (album art + 60fps PipeWire audio bars), a timer is running (clock icon + live countdown), or when volume/brightness changes (smooth 60fps progress bar + percentage). Automatically stays tucked away when a window is fullscreen.
 - **Media Player**: MPRIS over D-Bus (works with Spotify, Zen, Chromium, mpv, VLC, etc.) with album art (local `file://` and remote `https://`), transport controls, and an interactive scrub bar.
 - **Drag-and-Drop File Shelf**: Drag local files, browser images, or text straight up to the notch to auto-open the shelf and park them. Local files are stored as zero-copy references; web drops fall back to temporary files cleaned up automatically. Drag parked items right back out into any Wayland app.
 - **Timer**: Quick presets (`1m`, `5m`, `10m`, `25m`), `+/-1m` nudges, Live Activity countdown, and desktop notifications on completion.

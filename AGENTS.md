@@ -11,9 +11,9 @@ Penumbra sits flush with the physical MacBook notch cutout (and degrades cleanly
    - `background-color: transparent` once tucked away so even slight pixel differences across MacBook models are completely invisible.
    - Wayland `input_region` is locked tightly to the notch box so nearby window titlebars remain clickable.
 2. **Live Activities (`IslandState::Ambient`)**:
-   - Automatically widens symmetrically left and right of the physical notch (`notch_width + 164px`) when background activity is happening:
+   - Automatically widens symmetrically left and right of the physical notch with dynamic width per activity (`+104px` media, `+128px` timer, `+164px` hardware HUD) when background activity is happening, and automatically suppresses itself (staying in `Idle` + pausing `pw-cat`) when `FullscreenWatcher` detects a fullscreen window on `niri` (`window_size` fills the monitor's logical dimensions):
      - **Hardware HUD** (highest priority for 1.6s on change): Volume / Mute (`wpctl`) or Display Brightness (`/sys/class/backlight/*`). Left side shows a symbolic icon; right side shows a smooth 60fps interpolated bar + `%` readout. Colors: volume `#9b7bff`, muted `#ff6b6b`, brightness `#ffd166`.
-     - **Media Playback**: Left side shows a rounded `22x22` album art thumbnail (or accent-colored music note fallback); right side shows 5 live PipeWire frequency bars tinted with the user's `accent_color`.
+     - **Media Playback**: Left side shows a rounded `22x22` album art thumbnail (or accent-colored music note fallback); right side shows 5 live 60fps PipeWire frequency bars (`256` samples, `15ms` latency) tinted with the user's `accent_color`.
      - **Running Timer**: Left side shows an amber clock icon (`preferences-system-time-symbolic`, `#ffb86c`) when media isn't playing; right side shows the live `MM:SS` countdown.
 3. **Expanded (`IslandState::Expanded`)**:
    - Opens on hover (`110ms` debounce) or drag-over with a `220ms` `EaseOutCubic` reveal.
@@ -101,6 +101,9 @@ Follow these carefully — each prevents a subtle bug already diagnosed and fixe
    - Suppress GTK4's default `:drop(active)` focus rectangle via `window.penumbra-window *:drop(active) { outline: none; box-shadow: none; }`.
    - Keep `margin: 0px; padding: 0px;` on `.media-scrub slider` to prevent `GtkGizmo (slider) reported min height/width -6` warnings with `libadwaita`.
    - Keep `stack.set_vhomogeneous(false)` so Settings' tall content doesn't add black padding to shorter tabs.
+   - **Idle hit-testing**: `.penumbra-pill.idle` MUST keep `background-color: rgba(0, 0, 0, 0.01)` (1% alpha) when `border: none` is set — making it fully `transparent` with `border: none` causes GTK4 to emit zero render nodes, breaking Wayland pointer hover hit-testing.
+   - **No `border-color` transition on `.penumbra-pill`**: when `.penumbra-pill` has `border: none`, its default `border-color` is `currentColor` (white), so transitioning `border-color` on `.expanded` flashes a bright white outline on open.
+   - **`ToggleButton` CSS node**: in GTK4, `gtk4::ToggleButton`'s CSS node is `button` (not `togglebutton`), so style accent swatches with `button.accent-swatch`.
 
 ## Dev & Install Commands
 
