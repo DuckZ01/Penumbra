@@ -21,8 +21,8 @@ use std::rc::Rc;
 /// Maximum canvas size for the transparent layer-shell window.
 /// Input region is dynamically masked to the exact animated pill bounds so
 /// pointer events outside the pill pass straight through to windows below.
-const MAX_CANVAS_WIDTH: i32 = 560;
-const MAX_CANVAS_HEIGHT: i32 = 340;
+const MAX_CANVAS_WIDTH: i32 = 640;
+const MAX_CANVAS_HEIGHT: i32 = 380;
 const AMBIENT_MEDIA_EXTRA_WIDTH: i32 = 104;
 const AMBIENT_TIMER_EXTRA_WIDTH: i32 = 128;
 const AMBIENT_HUD_EXTRA_WIDTH: i32 = 164;
