@@ -330,6 +330,7 @@ pub struct MediaViews {
     art_frame: gtk4::Overlay,
     art_picture: gtk4::Picture,
     art_fallback: gtk4::Image,
+    right_col: gtk4::Box,
     title_label: gtk4::Label,
     artist_label: gtk4::Label,
     prev_btn: gtk4::Button,
@@ -552,6 +553,7 @@ impl MediaViews {
             art_frame,
             art_picture,
             art_fallback,
+            right_col,
             title_label,
             artist_label,
             prev_btn,
@@ -569,14 +571,17 @@ impl MediaViews {
         }
     }
 
-    /// Dynamically sizes the full-height square album art to match the card height
-    /// for the current Open height.
+    /// Dynamically sizes the square album art AND right-column vertical spacing
+    /// so Media fits cleanly with zero clipping at every Open height (180..300px).
     pub fn update_for_content_height(&self, content_h: i32) {
-        let size = (content_h - 36).clamp(96, 196);
+        let size = (content_h - 42).clamp(96, 192);
         self.art_frame.set_size_request(size, size);
         self.art_picture.set_size_request(size, size);
         self.art_fallback.set_size_request(size, size);
         self.art_fallback.set_pixel_size((size / 3).clamp(28, 58));
+
+        let spacing = ((content_h - 166) / 2).clamp(6, 26);
+        self.right_col.set_spacing(spacing);
     }
 
     pub fn apply_snapshot(&self, snap: &MediaSnapshot) {
