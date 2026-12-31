@@ -16,7 +16,7 @@ window.penumbra-window *:drop(active) {
 }
 
 .penumbra-pill.idle {
-    background-color: transparent;
+    background-color: rgba(0, 0, 0, 0.01);
 }
 
 .penumbra-pill.flush-notch {
