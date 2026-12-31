@@ -4,6 +4,7 @@ use gtk4::prelude::*;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -300,6 +301,20 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn read_system_volume() -> Option<(f64, bool)> {
+    let out = Command::new("wpctl")
+        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let muted = text.contains("MUTED");
+    let vol: f64 = text.split_whitespace().nth(1)?.parse().ok()?;
+    Some((vol.clamp(0.0, 1.0), muted))
+}
+
 fn format_time(us: i64) -> String {
     let total_secs = (us / 1_000_000).max(0);
     let mins = total_secs / 60;
@@ -322,8 +337,12 @@ pub struct MediaViews {
     scrub_scale: gtk4::Scale,
     pos_label: gtk4::Label,
     len_label: gtk4::Label,
+    vol_mute_btn: gtk4::Button,
+    vol_scale: gtk4::Scale,
+    vol_pct_label: gtk4::Label,
     last_art_url: std::cell::RefCell<String>,
     updating_scale: Rc<Cell<bool>>,
+    updating_vol: Rc<Cell<bool>>,
 }
 
 impl MediaViews {
@@ -430,8 +449,32 @@ impl MediaViews {
         scrub_row.append(&scrub_scale);
         scrub_row.append(&len_label);
 
+        // Volume row: clickable mute button + sleek 3px volume bar + live % readout.
+        let vol_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        vol_row.set_valign(gtk4::Align::Center);
+
+        let vol_mute_btn = gtk4::Button::from_icon_name("audio-volume-high-symbolic");
+        vol_mute_btn.add_css_class("media-vol-btn");
+        vol_mute_btn.set_valign(gtk4::Align::Center);
+        vol_mute_btn.set_tooltip_text(Some("Mute / Unmute"));
+
+        let vol_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
+        vol_scale.add_css_class("media-scrub");
+        vol_scale.set_draw_value(false);
+        vol_scale.set_hexpand(true);
+
+        let vol_pct_label = gtk4::Label::new(Some("0%"));
+        vol_pct_label.add_css_class("media-time");
+        vol_pct_label.set_width_chars(4);
+        vol_pct_label.set_xalign(1.0);
+
+        vol_row.append(&vol_mute_btn);
+        vol_row.append(&vol_scale);
+        vol_row.append(&vol_pct_label);
+
         card.append(&top_row);
         card.append(&scrub_row);
+        card.append(&vol_row);
         page.append(&card);
 
         // Left ambient ear miniature album art.
@@ -472,6 +515,30 @@ impl MediaViews {
             });
         }
 
+        // Wire interactive volume mute + slider via wpctl.
+        let updating_vol = Rc::new(Cell::new(false));
+        {
+            vol_mute_btn.connect_clicked(move |_| {
+                let _ = Command::new("wpctl")
+                    .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+                    .spawn();
+            });
+        }
+        {
+            let updating = updating_vol.clone();
+            let pct_lbl = vol_pct_label.clone();
+            vol_scale.connect_change_value(move |_, _, val| {
+                if !updating.get() {
+                    let clamped = val.clamp(0.0, 100.0).round() as i32;
+                    pct_lbl.set_text(&format!("{clamped}%"));
+                    let _ = Command::new("wpctl")
+                        .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{clamped}%")])
+                        .spawn();
+                }
+                glib::Propagation::Proceed
+            });
+        }
+
         Self {
             page,
             ear_art,
@@ -486,12 +553,38 @@ impl MediaViews {
             scrub_scale,
             pos_label,
             len_label,
+            vol_mute_btn,
+            vol_scale,
+            vol_pct_label,
             last_art_url: std::cell::RefCell::new(String::new()),
             updating_scale,
+            updating_vol,
         }
     }
 
     pub fn apply_snapshot(&self, snap: &MediaSnapshot) {
+        // Keep system volume bar in sync even when nothing is playing.
+        if let Some((vol, muted)) = read_system_volume() {
+            let pct = if muted {
+                0.0
+            } else {
+                (vol * 100.0).clamp(0.0, 100.0)
+            };
+            self.updating_vol.set(true);
+            self.vol_scale.set_value(pct);
+            self.updating_vol.set(false);
+            self.vol_pct_label.set_text(&format!("{}%", pct.round() as i32));
+            let icon = if muted || pct <= 0.5 {
+                "audio-volume-muted-symbolic"
+            } else if pct < 35.0 {
+                "audio-volume-low-symbolic"
+            } else if pct < 70.0 {
+                "audio-volume-medium-symbolic"
+            } else {
+                "audio-volume-high-symbolic"
+            };
+            self.vol_mute_btn.set_icon_name(icon);
+        }
         if !snap.available {
             self.title_label.set_text("Nothing Playing");
             self.artist_label
