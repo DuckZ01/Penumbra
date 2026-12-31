@@ -25,18 +25,18 @@ Penumbra sits flush with the physical MacBook notch cutout (and degrades cleanly
 - **Media (`src/modules/media.rs`, `src/modules/audio.rs`)**:
   - Background `zbus` blocking D-Bus worker monitoring `org.mpris.MediaPlayer2.*` (prefers `Playing` over `Paused`).
   - Loads album art from `file://` or remote `http(s)://` via `ureq` (cached per URL).
-  - Compact `72x72` album art + symbolic fallback, centered circular transport buttons (dimmed when idle/unavailable), and a minimal `3px` scrub bar with a tiny `8px` knob hidden until hover.
+  - Side-by-side `#0d0d0d` Now Playing card: full-height square album art on the left (dynamically sized via `update_for_content_height`) and Title/Artist -> centered circular transport buttons (dimmed when idle) -> `3px` hover-reveal scrub bar + system volume bar & mute button (`wpctl`) on the right (with dynamic vertical spacing so it fits cleanly from `180..300px`).
   - Live PipeWire output monitor capture (`pw-cat -r --raw --format=f32 --rate=16000 --channels=1 --latency=15ms -P '{ stream.capture.sink=true }' -`) with 5-band Goertzel analysis + adaptive auto-gain. Only runs while `Playing` and not fullscreen (killed immediately on pause -> 0% idle CPU).
 - **File Shelf (`src/modules/shelf.rs`)**:
   - Whole-canvas `DropTarget` auto-opens the island straight to Shelf when dragging files, web images, or text toward the notch.
   - Local files (`gdk::FileList`) are stored as zero-copy path references with real thumbnails for images; dragged browser textures and text snippets fall back to `/tmp/penumbra-shelf/` (auto-deleted on remove/clear).
-  - Each card has a `DragSource` advertising `gdk::FileList` so items can be dragged back out into any Wayland app. `connect_drag_end` / `connect_drag_cancel` collapses the island cleanly after dropping.
+  - Populated items sit inside a full-height `#0d0d0d` tray (`.shelf-tray`) with cards stretching vertically to fill the tray; each card has a `DragSource` advertising `gdk::FileList` and `connect_drag_end` / `connect_drag_cancel` collapses the island cleanly after dropping.
 - **Timer (`src/modules/timer.rs`)**:
   - Starts and resets at **`00:00`** (`Start` button uses crisp `#1a1a1a` disabled styling until time > 0).
-  - Full-width layout: `#111111` hero readout card (`-10m`, `-1m` | `32px` monospace readout | `+1m`, `+10m`), homogeneous 5-preset row (`1m`, `5m`, `10m`, `15m`, `25m`), and full-width Start/Reset bar. Sends `notify-send` on completion.
+  - Full-width responsive 3-row layout: `#111111` hero readout card (`-10m`, `-1m` | `38px` monospace readout | `+1m`, `+10m` + `3px` accent countdown progress bar), homogeneous 5-preset row (`1m`, `5m`, `10m`, `15m`, `25m`), and full-width Start/Reset bar (all rows share vertical growth cleanly). Sends `notify-send` on completion.
 - **Camera Preview (`src/modules/camera.rs`)**:
   - Auto-detects `/dev/video*` via `/sys/class/video4linux/*/name`, preferring `apple-isp` and skipping V4L2 codecs/scalers/Desk View.
-  - Streams mirrored `320x240` (4:3) RGBA frames via `gst-launch-1.0` into a `296x156` `ContentFit::Cover` rounded viewport with a subtle glowing green live dot in the top-right corner.
+  - Streams mirrored `320x240` (4:3) RGBA frames via `gst-launch-1.0` into a responsive `ContentFit::Cover` rounded viewport (`hexpand`/`vexpand`) with a subtle glowing green live dot in the top-right corner.
   - Strictly privacy-gated: pipeline only runs when `Expanded && active_module == Camera` and is killed immediately on tab switch or collapse. Shows a clean error view + Retry button if missing or busy.
 - **Notes (`src/modules/notes.rs`)**:
   - Scrollable `gtk4::TextView` inside a `#0d0d0d` rounded frame with 350ms debounced auto-save to `~/.config/penumbra/notes.txt`, plus Copy (`wl-copy`) and Clear.
