@@ -23,7 +23,9 @@ use std::rc::Rc;
 /// pointer events outside the pill pass straight through to windows below.
 const MAX_CANVAS_WIDTH: i32 = 560;
 const MAX_CANVAS_HEIGHT: i32 = 340;
-const AMBIENT_EAR_EXTRA_WIDTH: i32 = 164;
+const AMBIENT_MEDIA_EXTRA_WIDTH: i32 = 104;
+const AMBIENT_TIMER_EXTRA_WIDTH: i32 = 128;
+const AMBIENT_HUD_EXTRA_WIDTH: i32 = 164;
 /// Invisible forgiving hover deadzone around the pill ONLY while expanded.
 const EXPANDED_DEADZONE_PX: i32 = 14;
 
@@ -62,7 +64,16 @@ impl SharedState {
         let (nw, nh, _) = self.base_notch();
         match state {
             IslandState::Idle => (nw as f64, nh as f64),
-            IslandState::Ambient => ((nw + AMBIENT_EAR_EXTRA_WIDTH) as f64, nh as f64),
+            IslandState::Ambient => {
+                let extra = if self.config.hud_enabled && self.smart_ctx.hud_active {
+                    AMBIENT_HUD_EXTRA_WIDTH
+                } else if self.smart_ctx.timer_running {
+                    AMBIENT_TIMER_EXTRA_WIDTH
+                } else {
+                    AMBIENT_MEDIA_EXTRA_WIDTH
+                };
+                ((nw + extra) as f64, nh as f64)
+            }
             IslandState::Expanded => (
                 self.config.notch_override.expanded_width.clamp(320, MAX_CANVAS_WIDTH - 20) as f64,
                 self.config.notch_override.expanded_height.clamp(160, MAX_CANVAS_HEIGHT - 20) as f64,
