@@ -1,5 +1,5 @@
 use crate::config::{Config, ModuleId};
-use crate::hardware::{HardwareProfile, NotchGeometry};
+use crate::hardware::{FullscreenWatcher, HardwareProfile, NotchGeometry};
 use crate::island::state::{IslandState, SmartContext};
 use crate::modules::audio::AudioVisualizer;
 use crate::modules::camera::CameraViews;
@@ -75,12 +75,17 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     let profile = HardwareProfile::detect();
     let config = Config::load();
 
-    // Detect primary monitor scale and logical height for accurate notch sizing.
-    let (scale, screen_h) = gtk4::gdk::Display::default()
+    // Detect primary monitor scale and logical dimensions for accurate notch & fullscreen sizing.
+    let (scale, screen_w, screen_h) = gtk4::gdk::Display::default()
         .and_then(|d| d.monitors().item(0))
         .and_then(|obj| obj.downcast::<gtk4::gdk::Monitor>().ok())
-        .map(|m| (m.scale(), m.geometry().height()))
-        .unwrap_or((1.0, 1080));
+        .map(|m| {
+            let g = m.geometry();
+            (m.scale(), g.width(), g.height())
+        })
+        .unwrap_or((1.0, 1920, 1080));
+
+    let fullscreen_watcher = FullscreenWatcher::start(screen_w, screen_h);
 
     let detected_geom = profile.resolve_geometry(scale, screen_h);
     let initial_w = if config.notch_override.enabled {
@@ -573,6 +578,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let shelf_views = shelf_views.clone();
         let timer_views = timer_views.clone();
         let hud_views = hud_views.clone();
+        let fullscreen_watcher = fullscreen_watcher.clone();
         let wave_widget = wave_widget.clone();
         let ear_art_frame = ear_art_frame.clone();
         let ear_timer_icon = ear_timer_icon.clone();
@@ -582,18 +588,22 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             let count = tick_counter.get().wrapping_add(1);
             tick_counter.set(count);
 
+            let is_fullscreen = fullscreen_watcher.is_fullscreen();
             let hud_snap = hud_views.snapshot();
             let hud_enabled = shared.borrow().config.hud_enabled;
-            let show_hud = hud_enabled && hud_snap.active;
+            let show_hud = !is_fullscreen && hud_enabled && hud_snap.active;
 
             // Update MPRIS/media every 3rd tick (~240ms) to stay lightweight.
             let (media_playing, timer_on, shelf_items) = if count % 3 == 1 {
                 let snap = media_backend.snapshot();
                 media_views.apply_snapshot(&snap);
-                audio_viz.set_active(snap.playing);
+                audio_viz.set_active(snap.playing && !is_fullscreen);
                 (snap.playing, timer_views.is_running(), shelf_views.has_items())
             } else {
                 let st = shared.borrow();
+                if is_fullscreen {
+                    audio_viz.set_active(false);
+                }
                 (
                     st.smart_ctx.media_playing,
                     timer_views.is_running(),
@@ -603,10 +613,10 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
 
             // Hardware HUD temporarily takes over Live Activities while active, then hands back.
             hud_views.apply_snapshot(&hud_snap, show_hud);
-            ear_art_frame.set_visible(!show_hud && media_playing);
-            ear_timer_icon.set_visible(!show_hud && timer_on && !media_playing);
-            timer_views.ear_label.set_visible(!show_hud && timer_on);
-            wave_widget.set_visible(!show_hud && media_playing);
+            ear_art_frame.set_visible(!is_fullscreen && !show_hud && media_playing);
+            ear_timer_icon.set_visible(!is_fullscreen && !show_hud && timer_on && !media_playing);
+            timer_views.ear_label.set_visible(!is_fullscreen && !show_hud && timer_on);
+            wave_widget.set_visible(!is_fullscreen && !show_hud && media_playing);
 
             let maybe_next_rest = {
                 let mut st = shared.borrow_mut();
@@ -614,6 +624,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 st.smart_ctx.timer_running = timer_on;
                 st.smart_ctx.shelf_has_items = shelf_items;
                 st.smart_ctx.hud_active = show_hud;
+                st.smart_ctx.fullscreen_active = is_fullscreen;
                 if st.island_state != IslandState::Expanded {
                     let rest = st.smart_ctx.resting_state(&st.config);
                     if rest != st.island_state {

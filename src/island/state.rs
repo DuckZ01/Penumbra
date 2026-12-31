@@ -14,6 +14,7 @@ pub struct SmartContext {
     pub shelf_has_items: bool,
     pub dragging_file: bool,
     pub hud_active: bool,
+    pub fullscreen_active: bool,
 }
 
 impl SmartContext {
@@ -37,6 +38,9 @@ impl SmartContext {
 
     /// Picks whether the collapsed island should rest in Idle or Ambient (Live Activities) state.
     pub fn resting_state(&self, config: &Config) -> IslandState {
+        if self.fullscreen_active {
+            return IslandState::Idle;
+        }
         if config.hud_enabled && self.hud_active {
             return IslandState::Ambient;
         }

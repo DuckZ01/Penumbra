@@ -10,7 +10,7 @@ use std::time::Duration;
 
 pub const NUM_BARS: usize = 5;
 const SAMPLE_RATE: f32 = 16000.0;
-const CHUNK_SAMPLES: usize = 512;
+const CHUNK_SAMPLES: usize = 256;
 const BAND_FREQS: [f32; NUM_BARS] = [90.0, 240.0, 600.0, 1500.0, 3600.0];
 
 /// Captures the PipeWire default output sink monitor ONLY while `active` is true,
@@ -70,7 +70,7 @@ impl AudioVisualizer {
                             "--format=f32",
                             "--rate=16000",
                             "--channels=1",
-                            "--latency=30ms",
+                            "--latency=15ms",
                             "-P",
                             "{ stream.capture.sink=true }",
                             "-",
@@ -205,10 +205,10 @@ impl AudioVisualizer {
             }
         });
 
-        // Redraw at ~30fps only while active and mapped.
+        // Redraw at 60fps only while active and mapped.
         let area_weak = area.downgrade();
         let active_tick = self.active.clone();
-        glib::timeout_add_local(Duration::from_millis(33), move || {
+        glib::timeout_add_local(Duration::from_millis(16), move || {
             let Some(area) = area_weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };

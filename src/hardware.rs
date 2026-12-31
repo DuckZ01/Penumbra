@@ -1,4 +1,9 @@
 use std::fs;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 /// Physical notch specifications in native panel pixels for Apple Silicon MacBooks.
 #[derive(Debug, Clone)]
@@ -104,4 +109,63 @@ impl HardwareProfile {
             flush_with_notch,
         }
     }
+}
+
+/// Background watcher that detects when the focused window on `niri` is fullscreen
+/// (its logical `window_size` fills the entire output). Gracefully stays `false` on other WMs.
+#[derive(Clone)]
+pub struct FullscreenWatcher {
+    fullscreen: Arc<AtomicBool>,
+}
+
+impl FullscreenWatcher {
+    pub fn start(screen_w: i32, screen_h: i32) -> Self {
+        let fullscreen = Arc::new(AtomicBool::new(false));
+        let flag_bg = fullscreen.clone();
+
+        thread::spawn(move || {
+            loop {
+                let is_fs = check_niri_fullscreen(screen_w, screen_h);
+                flag_bg.store(is_fs, Ordering::Relaxed);
+                thread::sleep(Duration::from_millis(400));
+            }
+        });
+
+        Self { fullscreen }
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen.load(Ordering::Relaxed)
+    }
+}
+
+fn check_niri_fullscreen(screen_w: i32, screen_h: i32) -> bool {
+    if screen_w <= 0 || screen_h <= 0 {
+        return false;
+    }
+    let Ok(out) = Command::new("niri")
+        .args(["msg", "-j", "focused-window"])
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(pos) = text.find("\"window_size\":[") else {
+        return false;
+    };
+    let rest = &text[pos + "\"window_size\":[".len()..];
+    let Some(end) = rest.find(']') else {
+        return false;
+    };
+    let mut parts = rest[..end].split(',');
+    let (Some(w_str), Some(h_str)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let (Ok(w), Ok(h)) = (w_str.trim().parse::<f64>(), h_str.trim().parse::<f64>()) else {
+        return false;
+    };
+    w >= (screen_w as f64 - 2.0) && h >= (screen_h as f64 - 2.0)
 }
