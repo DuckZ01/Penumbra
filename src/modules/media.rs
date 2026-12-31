@@ -381,10 +381,10 @@ impl MediaViews {
         art_frame.set_child(Some(&art_fallback));
         art_frame.add_overlay(&art_picture);
 
-        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
         right_col.set_hexpand(true);
         right_col.set_vexpand(true);
-        right_col.set_valign(gtk4::Align::Fill);
+        right_col.set_valign(gtk4::Align::Center);
 
         let title_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         title_box.set_valign(gtk4::Align::Start);
@@ -407,7 +407,6 @@ impl MediaViews {
         let controls = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         controls.set_halign(gtk4::Align::Center);
         controls.set_valign(gtk4::Align::Center);
-        controls.set_vexpand(true);
 
         let prev_btn = gtk4::Button::from_icon_name("media-skip-backward-symbolic");
         prev_btn.add_css_class("media-ctrl-btn");
