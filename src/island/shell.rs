@@ -1242,10 +1242,14 @@ fn build_settings_page(
         defaults.notch_override.expanded_height as f64,
         "px",
     ));
+    vbox.append(&card_sizing);
+
+    // --- Section 4: Custom Notch Override ---
+    let card_notch = settings_card();
 
     let toggle = gtk4::Switch::new();
     toggle.set_active(override_enabled);
-    card_sizing.append(&switch_row("Custom notch size override", &toggle));
+    card_notch.append(&switch_row("Custom notch size override", &toggle));
 
     let (det_w, det_h) = {
         let st = shared.borrow();
@@ -1259,7 +1263,7 @@ fn build_settings_page(
     let (width_row, width_reset_btn) =
         slider_row_with_reset_handle("Notch width", &width_scale, det_w, "px");
     width_reset_btn.set_sensitive(override_enabled);
-    card_sizing.append(&width_row);
+    card_notch.append(&width_row);
 
     let height_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 24.0, 72.0, 1.0);
     height_scale.set_value(cur_h as f64);
@@ -1268,8 +1272,8 @@ fn build_settings_page(
     let (height_row, height_reset_btn) =
         slider_row_with_reset_handle("Notch height", &height_scale, det_h, "px");
     height_reset_btn.set_sensitive(override_enabled);
-    card_sizing.append(&height_row);
-    vbox.append(&card_sizing);
+    card_notch.append(&height_row);
+    vbox.append(&card_notch);
 
     {
         let shared = shared.clone();
