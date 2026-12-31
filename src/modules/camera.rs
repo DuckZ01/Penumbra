@@ -52,17 +52,20 @@ impl CameraViews {
         stack.set_vexpand(true);
         stack.set_hexpand(true);
 
-        // Live preview view: wide rounded viewport with ContentFit::Cover (no stretching)
-        // and a subtle green live indicator dot in the top-right corner.
+        // Live preview view: responsive rounded viewport with ContentFit::Cover (no stretching)
+        // that scales cleanly to any Open width / Open height, with a subtle green live dot.
         let preview_overlay = gtk4::Overlay::new();
         preview_overlay.add_css_class("camera-frame");
-        preview_overlay.set_halign(gtk4::Align::Center);
-        preview_overlay.set_valign(gtk4::Align::Center);
+        preview_overlay.set_hexpand(true);
+        preview_overlay.set_vexpand(true);
+        preview_overlay.set_halign(gtk4::Align::Fill);
+        preview_overlay.set_valign(gtk4::Align::Fill);
         preview_overlay.set_overflow(gtk4::Overflow::Hidden);
 
         let picture = gtk4::Picture::new();
         picture.set_content_fit(gtk4::ContentFit::Cover);
-        picture.set_size_request(296, 156);
+        picture.set_hexpand(true);
+        picture.set_vexpand(true);
         preview_overlay.set_child(Some(&picture));
 
         let live_dot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);

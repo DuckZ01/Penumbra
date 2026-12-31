@@ -74,11 +74,12 @@ impl ShelfViews {
         empty_box.append(&drop_icon);
         empty_box.append(&drop_lbl);
 
-        // Horizontal scrollable strip of parked item tiles.
-        let list_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        // Horizontal scrollable strip of parked item tiles inside a clean dark tray.
+        let list_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         list_box.set_valign(gtk4::Align::Center);
-        list_box.set_margin_top(4);
-        list_box.set_margin_bottom(4);
+        list_box.set_halign(gtk4::Align::Start);
+        list_box.set_margin_start(10);
+        list_box.set_margin_end(10);
 
         let scroller = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Automatic)
@@ -87,6 +88,7 @@ impl ShelfViews {
             .hexpand(true)
             .child(&list_box)
             .build();
+        scroller.add_css_class("shelf-tray");
 
         // Overlay empty state vs populated strip cleanly via a Stack.
         let content_stack = gtk4::Stack::new();

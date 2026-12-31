@@ -292,15 +292,21 @@ scale.media-scrub:active slider {
     color: rgba(255, 255, 255, 0.52);
 }
 
+.shelf-tray {
+    background: #0d0d0d;
+    border-radius: 14px;
+    border: none;
+}
+
 .shelf-card {
-    background: #141414;
+    background: #161616;
     border: none;
     border-radius: 12px;
     transition: background-color 140ms ease;
 }
 
 .shelf-card:hover {
-    background: #1f1f1f;
+    background: #222222;
 }
 
 .shelf-thumb {

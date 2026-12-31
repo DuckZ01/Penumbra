@@ -853,8 +853,9 @@ fn build_menu_page(
     grid.set_column_homogeneous(true);
     grid.set_row_homogeneous(true);
     grid.set_halign(gtk4::Align::Fill);
-    grid.set_valign(gtk4::Align::Center);
+    grid.set_valign(gtk4::Align::Fill);
     grid.set_hexpand(true);
+    grid.set_vexpand(true);
 
     let items = [
         (ModuleId::Media, "audio-x-generic-symbolic", "Media", 0, 0),
@@ -869,7 +870,7 @@ fn build_menu_page(
         let btn = gtk4::Button::new();
         btn.add_css_class("menu-tile");
         btn.set_hexpand(true);
-        btn.set_size_request(156, 44);
+        btn.set_vexpand(true);
 
         let content = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         content.set_halign(gtk4::Align::Start);
@@ -926,7 +927,7 @@ fn build_menu_page(
     let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     wrapper.set_vexpand(true);
     wrapper.set_hexpand(true);
-    wrapper.set_valign(gtk4::Align::Center);
+    wrapper.set_valign(gtk4::Align::Fill);
     wrapper.append(&grid);
     wrapper
 }
