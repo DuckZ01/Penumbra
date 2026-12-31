@@ -457,7 +457,7 @@ impl MediaViews {
         vol_mute_btn.set_valign(gtk4::Align::Center);
         vol_mute_btn.set_tooltip_text(Some("Mute / Unmute"));
 
-        let vol_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 1.0);
+        let vol_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 2.0);
         vol_scale.add_css_class("media-scrub");
         vol_scale.set_draw_value(false);
         vol_scale.set_hexpand(true);
@@ -536,10 +536,10 @@ impl MediaViews {
             let pct_lbl = vol_pct_label.clone();
             vol_scale.connect_change_value(move |_, _, val| {
                 if !updating.get() {
-                    let clamped = val.clamp(0.0, 100.0).round() as i32;
-                    pct_lbl.set_text(&format!("{clamped}%"));
+                    let snapped = ((val.clamp(0.0, 100.0) / 2.0).round() as i32) * 2;
+                    pct_lbl.set_text(&format!("{snapped}%"));
                     let _ = Command::new("wpctl")
-                        .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{clamped}%")])
+                        .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{snapped}%")])
                         .spawn();
                 }
                 glib::Propagation::Proceed
