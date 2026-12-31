@@ -646,7 +646,7 @@ button.seg-btn:checked {
     color: @penumbra_accent_fg;
 }
 
-/* Compact 18px accent swatches with crisp dark gap + white ring on selected */
+/* Compact 18px accent swatches with crisp offset ring on selected */
 button.accent-swatch {
     min-width: 18px;
     min-height: 18px;
@@ -654,11 +654,14 @@ button.accent-swatch {
     border-radius: 50%;
     border: none;
     box-shadow: none;
-    transition: box-shadow 140ms ease;
+    outline: 2px solid transparent;
+    outline-offset: 3px;
+    transition: outline-color 140ms ease;
 }
 
 button.accent-swatch:checked {
-    box-shadow: 0 0 0 2.5px #0d0d0d, 0 0 0 4px rgba(255, 255, 255, 0.92);
+    outline: 2px solid rgba(255, 255, 255, 0.92);
+    outline-offset: 3px;
 }
 
 button.accent-swatch.swatch-white  { background: #f4f4f6; }

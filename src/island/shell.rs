@@ -1079,9 +1079,11 @@ fn build_settings_page(
 
     // Accent color swatches (applies live to UI accents + music waves/icon).
     let cur_accent = shared.borrow().config.accent_color.clone();
-    let swatch_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    let swatch_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     swatch_row.set_valign(gtk4::Align::Center);
-    swatch_row.set_margin_start(2);
+    swatch_row.set_margin_start(4);
+    swatch_row.set_margin_top(4);
+    swatch_row.set_margin_bottom(4);
     let mut swatch_first: Option<gtk4::ToggleButton> = None;
     let mut swatch_buttons: Vec<(&'static str, gtk4::ToggleButton)> = Vec::new();
     for (name, hex) in ACCENT_PRESETS {
