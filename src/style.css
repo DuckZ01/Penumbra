@@ -12,7 +12,6 @@ window.penumbra-window *:drop(active) {
     color: #f4f4f6;
     border-radius: 16px;
     border: none;
-    transition: border-color 180ms ease;
 }
 
 .penumbra-pill.idle {
