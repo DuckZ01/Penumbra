@@ -23,56 +23,83 @@ pub struct TimerViews {
 impl TimerViews {
     pub fn build() -> Self {
         let state = Rc::new(RefCell::new(TimerState {
-            remaining_secs: 5 * 60,
+            remaining_secs: 0,
             running: false,
             finished: false,
         }));
 
-        let page = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        let page = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
         page.set_vexpand(true);
-        page.set_valign(gtk4::Align::Center);
-        page.set_halign(gtk4::Align::Center);
+        page.set_hexpand(true);
+        page.set_valign(gtk4::Align::Fill);
+        page.set_halign(gtk4::Align::Fill);
 
-        // Top row: -1m | 05:00 | +1m
-        let readout_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
-        readout_row.set_halign(gtk4::Align::Center);
-        readout_row.set_valign(gtk4::Align::Center);
+        // Row 1: Full-width hero card with -10m -1m | 00:00 | +1m +10m.
+        let hero = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        hero.add_css_class("timer-hero");
+        hero.set_hexpand(true);
+        hero.set_vexpand(true);
+        hero.set_valign(gtk4::Align::Fill);
 
-        let minus_btn = gtk4::Button::with_label("-1m");
-        minus_btn.add_css_class("pill-btn");
+        let left_steps = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
+        left_steps.set_valign(gtk4::Align::Center);
 
-        let readout = gtk4::Label::new(Some("05:00"));
+        let minus10_btn = gtk4::Button::with_label("-10m");
+        minus10_btn.add_css_class("timer-step-btn");
+
+        let minus1_btn = gtk4::Button::with_label("-1m");
+        minus1_btn.add_css_class("timer-step-btn");
+
+        left_steps.append(&minus10_btn);
+        left_steps.append(&minus1_btn);
+
+        let readout = gtk4::Label::new(Some("00:00"));
         readout.add_css_class("timer-readout");
+        readout.set_hexpand(true);
+        readout.set_halign(gtk4::Align::Center);
+        readout.set_valign(gtk4::Align::Center);
 
-        let plus_btn = gtk4::Button::with_label("+1m");
-        plus_btn.add_css_class("pill-btn");
+        let right_steps = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
+        right_steps.set_valign(gtk4::Align::Center);
 
-        readout_row.append(&minus_btn);
-        readout_row.append(&readout);
-        readout_row.append(&plus_btn);
+        let plus1_btn = gtk4::Button::with_label("+1m");
+        plus1_btn.add_css_class("timer-step-btn");
 
-        // Preset row: 1m / 5m / 10m / 25m
+        let plus10_btn = gtk4::Button::with_label("+10m");
+        plus10_btn.add_css_class("timer-step-btn");
+
+        right_steps.append(&plus1_btn);
+        right_steps.append(&plus10_btn);
+
+        hero.append(&left_steps);
+        hero.append(&readout);
+        hero.append(&right_steps);
+
+        // Row 2: Full-width homogeneous presets strip.
         let presets_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        presets_row.set_halign(gtk4::Align::Center);
+        presets_row.set_homogeneous(true);
+        presets_row.set_hexpand(true);
 
-        // Action row: Start/Pause + Reset
-        let actions_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-        actions_row.set_halign(gtk4::Align::Center);
+        // Row 3: Full-width action bar (Start/Pause + Reset).
+        let actions_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        actions_row.set_hexpand(true);
 
         let start_btn = gtk4::Button::with_label("Start");
         start_btn.add_css_class("timer-start-btn");
+        start_btn.set_hexpand(true);
+        start_btn.set_sensitive(false);
 
         let reset_btn = gtk4::Button::with_label("Reset");
-        reset_btn.add_css_class("pill-btn");
+        reset_btn.add_css_class("timer-reset-btn");
 
         actions_row.append(&start_btn);
         actions_row.append(&reset_btn);
 
-        page.append(&readout_row);
+        page.append(&hero);
         page.append(&presets_row);
         page.append(&actions_row);
 
-        let ear_label = gtk4::Label::new(Some("05:00"));
+        let ear_label = gtk4::Label::new(Some("00:00"));
         ear_label.add_css_class("ear-timer");
         ear_label.set_visible(false);
 
@@ -84,7 +111,13 @@ impl TimerViews {
             start_btn: start_btn.clone(),
         };
 
-        for (label, secs) in [("1m", 60u64), ("5m", 300), ("10m", 600), ("25m", 1500)] {
+        for (label, secs) in [
+            ("1m", 60u64),
+            ("5m", 300),
+            ("10m", 600),
+            ("15m", 900),
+            ("25m", 1500),
+        ] {
             let btn = gtk4::Button::with_label(label);
             btn.add_css_class("timer-preset-btn");
             let v = views.clone();
@@ -100,24 +133,21 @@ impl TimerViews {
             presets_row.append(&btn);
         }
 
-        {
+        for (btn, delta_secs) in [
+            (minus10_btn, -600i64),
+            (minus1_btn, -60),
+            (plus1_btn, 60),
+            (plus10_btn, 600),
+        ] {
             let v = views.clone();
-            minus_btn.connect_clicked(move |_| {
+            btn.connect_clicked(move |_| {
                 {
                     let mut st = v.state.borrow_mut();
-                    st.remaining_secs = st.remaining_secs.saturating_sub(60).max(60);
-                    st.finished = false;
-                }
-                v.sync_ui();
-            });
-        }
-
-        {
-            let v = views.clone();
-            plus_btn.connect_clicked(move |_| {
-                {
-                    let mut st = v.state.borrow_mut();
-                    st.remaining_secs = (st.remaining_secs + 60).min(99 * 60);
+                    let next = (st.remaining_secs as i64 + delta_secs).clamp(0, 99 * 60) as u64;
+                    st.remaining_secs = next;
+                    if st.remaining_secs == 0 {
+                        st.running = false;
+                    }
                     st.finished = false;
                 }
                 v.sync_ui();
@@ -130,7 +160,7 @@ impl TimerViews {
                 {
                     let mut st = v.state.borrow_mut();
                     if st.remaining_secs == 0 {
-                        st.remaining_secs = 5 * 60;
+                        return;
                     }
                     st.running = !st.running;
                     st.finished = false;
@@ -146,7 +176,7 @@ impl TimerViews {
                     let mut st = v.state.borrow_mut();
                     st.running = false;
                     st.finished = false;
-                    st.remaining_secs = 5 * 60;
+                    st.remaining_secs = 0;
                 }
                 v.sync_ui();
             });
@@ -205,6 +235,7 @@ impl TimerViews {
 
         self.start_btn
             .set_label(if st.running { "Pause" } else { "Start" });
+        self.start_btn.set_sensitive(st.remaining_secs > 0);
     }
 }
 

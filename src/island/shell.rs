@@ -245,11 +245,11 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     settings_btn.add_css_class("pill-icon-btn");
     settings_btn.set_valign(gtk4::Align::Center);
     settings_btn.set_halign(gtk4::Align::Center);
-    settings_btn.set_size_request(26, 26);
+    settings_btn.set_size_request(24, 24);
     settings_btn.set_tooltip_text(Some("Settings"));
 
     let menu_btn = gtk4::Button::with_label("Menu");
-    menu_btn.add_css_class("pill-btn");
+    menu_btn.add_css_class("header-menu-btn");
 
     header_actions.append(&settings_btn);
     header_actions.append(&menu_btn);
@@ -307,6 +307,20 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     expanded_clip.set_size_request(0, 0);
     expanded_box.set_visible(true);
 
+    // Overlay a subtle bottom fade gradient mask over `expanded_clip` ONLY when on Settings
+    // so cut-off content looks intentional and clearly hints scrollability.
+    let clip_overlay = gtk4::Overlay::new();
+    clip_overlay.set_child(Some(&expanded_clip));
+
+    let scroll_fade = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    scroll_fade.add_css_class("scroll-fade-bottom");
+    scroll_fade.set_halign(gtk4::Align::Fill);
+    scroll_fade.set_valign(gtk4::Align::End);
+    scroll_fade.set_height_request(24);
+    scroll_fade.set_can_target(false);
+    scroll_fade.set_visible(false);
+    clip_overlay.add_overlay(&scroll_fade);
+
     let menu_page = build_menu_page(
         &shared,
         &window,
@@ -315,6 +329,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         &camera_views,
         &expanded_clip,
         &expanded_box,
+        &scroll_fade,
     );
     stack.add_named(&menu_page, Some("menu"));
 
@@ -332,7 +347,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     stack.add_named(&settings_page, Some("settings"));
 
     expanded_box.append(&stack);
-    pill.append(&expanded_clip);
+    pill.append(&clip_overlay);
 
     canvas.append(&pill);
     window.set_child(Some(&canvas));
@@ -376,6 +391,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let pill = pill.clone();
         let expanded_clip = expanded_clip.clone();
         let expanded_box = expanded_box.clone();
+        let scroll_fade = scroll_fade.clone();
         let left_ear = left_ear.clone();
         let right_ear = right_ear.clone();
         let header_actions = header_actions.clone();
@@ -411,6 +427,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 set_clip_scroll_for_module(
                     &expanded_clip,
                     &expanded_box,
+                    &scroll_fade,
                     m,
                     to_w.round() as i32,
                     to_h.round() as i32 - nh,
@@ -419,6 +436,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 // Immediately shut off camera & release keyboard focus when collapsing.
                 camera_views.set_active(false);
                 window.set_keyboard_mode(KeyboardMode::None);
+                scroll_fade.set_visible(false);
                 expanded_clip.set_vscrollbar_policy(gtk4::PolicyType::External);
             }
 
@@ -528,6 +546,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let camera_views = camera_views.clone();
         let expanded_clip = expanded_clip.clone();
         let expanded_box = expanded_box.clone();
+        let scroll_fade = scroll_fade.clone();
         settings_btn.connect_clicked(move |_| {
             let (next, tw, tch) = {
                 let mut st = shared.borrow_mut();
@@ -545,7 +564,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             title_label.set_text(next.label());
             camera_views.set_active(next == ModuleId::Camera);
             sync_keyboard_mode(&window, next);
-            set_clip_scroll_for_module(&expanded_clip, &expanded_box, next, tw, tch);
+            set_clip_scroll_for_module(&expanded_clip, &expanded_box, &scroll_fade, next, tw, tch);
         });
     }
 
@@ -558,6 +577,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let camera_views = camera_views.clone();
         let expanded_clip = expanded_clip.clone();
         let expanded_box = expanded_box.clone();
+        let scroll_fade = scroll_fade.clone();
         menu_btn.connect_clicked(move |_| {
             let (next, tw, tch) = {
                 let mut st = shared.borrow_mut();
@@ -575,7 +595,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             title_label.set_text(next.label());
             camera_views.set_active(next == ModuleId::Camera);
             sync_keyboard_mode(&window, next);
-            set_clip_scroll_for_module(&expanded_clip, &expanded_box, next, tw, tch);
+            set_clip_scroll_for_module(&expanded_clip, &expanded_box, &scroll_fade, next, tw, tch);
         });
     }
 
@@ -800,6 +820,7 @@ fn set_clip_exact_size(clip: &gtk4::ScrolledWindow, w: i32, h: i32) {
 fn set_clip_scroll_for_module(
     clip: &gtk4::ScrolledWindow,
     expanded_box: &gtk4::Box,
+    scroll_fade: &gtk4::Box,
     module: ModuleId,
     target_w: i32,
     target_content_h: i32,
@@ -807,10 +828,12 @@ fn set_clip_scroll_for_module(
     if module == ModuleId::Settings {
         expanded_box.set_size_request(target_w, -1);
         clip.set_vscrollbar_policy(gtk4::PolicyType::Automatic);
+        scroll_fade.set_visible(true);
     } else {
         expanded_box.set_size_request(target_w, target_content_h.max(100));
         clip.set_vscrollbar_policy(gtk4::PolicyType::External);
         clip.vadjustment().set_value(0.0);
+        scroll_fade.set_visible(false);
     }
 }
 
@@ -822,26 +845,57 @@ fn build_menu_page(
     camera_views: &CameraViews,
     expanded_clip: &gtk4::ScrolledWindow,
     expanded_box: &gtk4::Box,
+    scroll_fade: &gtk4::Box,
 ) -> gtk4::Box {
     let grid = gtk4::Grid::new();
     grid.set_row_spacing(8);
     grid.set_column_spacing(8);
-    grid.set_halign(gtk4::Align::Center);
+    grid.set_column_homogeneous(true);
+    grid.set_row_homogeneous(true);
+    grid.set_halign(gtk4::Align::Fill);
     grid.set_valign(gtk4::Align::Center);
+    grid.set_hexpand(true);
 
     let items = [
-        (ModuleId::Media, "♫  Media", 0, 0),
-        (ModuleId::Shelf, "▣  File Shelf", 1, 0),
-        (ModuleId::Timer, "◷  Timer", 0, 1),
-        (ModuleId::Camera, "◉  Camera", 1, 1),
-        (ModuleId::Notes, "✎  Notes", 0, 2),
-        (ModuleId::Clipboard, "⧉  Clipboard", 1, 2),
+        (ModuleId::Media, "audio-x-generic-symbolic", "Media", 0, 0),
+        (ModuleId::Shelf, "folder-documents-symbolic", "File Shelf", 1, 0),
+        (ModuleId::Timer, "preferences-system-time-symbolic", "Timer", 0, 1),
+        (ModuleId::Camera, "camera-web-symbolic", "Camera", 1, 1),
+        (ModuleId::Notes, "document-edit-symbolic", "Notes", 0, 2),
+        (ModuleId::Clipboard, "edit-paste-symbolic", "Clipboard", 1, 2),
     ];
 
-    for (module, text, col, row) in items {
-        let btn = gtk4::Button::with_label(text);
+    for (module, icon_name, label_text, col, row) in items {
+        let btn = gtk4::Button::new();
         btn.add_css_class("menu-tile");
-        btn.set_size_request(160, 34);
+        btn.set_hexpand(true);
+        btn.set_size_request(156, 44);
+
+        let content = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        content.set_halign(gtk4::Align::Start);
+        content.set_valign(gtk4::Align::Center);
+
+        let icon_badge = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        icon_badge.add_css_class("menu-tile-badge");
+        icon_badge.set_halign(gtk4::Align::Center);
+        icon_badge.set_valign(gtk4::Align::Center);
+        icon_badge.set_size_request(26, 26);
+
+        let icon = gtk4::Image::from_icon_name(icon_name);
+        icon.add_css_class("menu-tile-icon");
+        icon.set_pixel_size(14);
+        icon.set_hexpand(true);
+        icon.set_halign(gtk4::Align::Center);
+        icon.set_valign(gtk4::Align::Center);
+        icon_badge.append(&icon);
+
+        let lbl = gtk4::Label::new(Some(label_text));
+        lbl.add_css_class("menu-tile-label");
+        lbl.set_halign(gtk4::Align::Start);
+
+        content.append(&icon_badge);
+        content.append(&lbl);
+        btn.set_child(Some(&content));
 
         let shared = shared.clone();
         let window = window.clone();
@@ -850,6 +904,7 @@ fn build_menu_page(
         let camera_views = camera_views.clone();
         let expanded_clip = expanded_clip.clone();
         let expanded_box = expanded_box.clone();
+        let scroll_fade = scroll_fade.clone();
         btn.connect_clicked(move |_| {
             let (tw, tch) = {
                 let mut st = shared.borrow_mut();
@@ -862,7 +917,7 @@ fn build_menu_page(
             title_label.set_text(module.label());
             camera_views.set_active(module == ModuleId::Camera);
             sync_keyboard_mode(&window, module);
-            set_clip_scroll_for_module(&expanded_clip, &expanded_box, module, tw, tch);
+            set_clip_scroll_for_module(&expanded_clip, &expanded_box, &scroll_fade, module, tw, tch);
         });
 
         grid.attach(&btn, col, row, 1, 1);
@@ -870,6 +925,7 @@ fn build_menu_page(
 
     let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     wrapper.set_vexpand(true);
+    wrapper.set_hexpand(true);
     wrapper.set_valign(gtk4::Align::Center);
     wrapper.append(&grid);
     wrapper
@@ -923,10 +979,10 @@ fn build_settings_page(
     accent_provider: &gtk4::CssProvider,
     audio_viz: &AudioVisualizer,
 ) -> gtk4::Box {
-    let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-    vbox.set_margin_start(4);
-    vbox.set_margin_end(4);
-    vbox.set_margin_bottom(10);
+    let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+    vbox.set_margin_start(2);
+    vbox.set_margin_end(2);
+    vbox.set_margin_bottom(22);
 
     let (
         model_text,
@@ -967,9 +1023,10 @@ fn build_settings_page(
 
     // Inline segmented default-view picker (2x3 grid covering all 6 modules).
     let seg_grid = gtk4::Grid::new();
-    seg_grid.set_row_spacing(4);
-    seg_grid.set_column_spacing(4);
+    seg_grid.set_row_spacing(5);
+    seg_grid.set_column_spacing(5);
     seg_grid.set_column_homogeneous(true);
+    seg_grid.set_hexpand(true);
     let mut group_first: Option<gtk4::ToggleButton> = None;
     let mut seg_buttons: Vec<(ModuleId, gtk4::ToggleButton)> = Vec::new();
     for (idx, (m, label)) in [
@@ -1006,12 +1063,22 @@ fn build_settings_page(
         seg_grid.attach(&tb, col, row, 1, 1);
         seg_buttons.push((m, tb));
     }
-    vbox.append(&labeled_row("Default view", &seg_grid));
+    let default_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    let default_lbl = gtk4::Label::new(Some("Default view"));
+    default_lbl.add_css_class("settings-label");
+    default_lbl.set_width_chars(12);
+    default_lbl.set_halign(gtk4::Align::Start);
+    default_lbl.set_valign(gtk4::Align::Start);
+    default_lbl.set_margin_top(5);
+    default_row.append(&default_lbl);
+    default_row.append(&seg_grid);
+    vbox.append(&default_row);
 
     // Accent color swatches (applies live to UI accents + music waves/icon).
     let cur_accent = shared.borrow().config.accent_color.clone();
-    let swatch_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let swatch_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 9);
     swatch_row.set_valign(gtk4::Align::Center);
+    swatch_row.set_margin_start(2);
     let mut swatch_first: Option<gtk4::ToggleButton> = None;
     let mut swatch_buttons: Vec<(&'static str, gtk4::ToggleButton)> = Vec::new();
     for (name, hex) in ACCENT_PRESETS {
@@ -1021,7 +1088,7 @@ fn build_settings_page(
         btn.set_tooltip_text(Some(name));
         btn.set_valign(gtk4::Align::Center);
         btn.set_halign(gtk4::Align::Center);
-        btn.set_size_request(22, 22);
+        btn.set_size_request(18, 18);
 
         if let Some(ref first) = swatch_first {
             btn.set_group(Some(first));
@@ -1336,8 +1403,9 @@ fn slider_row_with_reset_handle(
 }
 
 fn switch_row(label: &str, sw: &gtk4::Switch) -> gtk4::Box {
-    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
     let lbl = gtk4::Label::new(Some(label));
+    lbl.add_css_class("settings-label");
     lbl.set_hexpand(true);
     lbl.set_halign(gtk4::Align::Start);
     sw.set_valign(gtk4::Align::Center);
@@ -1347,8 +1415,9 @@ fn switch_row(label: &str, sw: &gtk4::Switch) -> gtk4::Box {
 }
 
 fn labeled_row(name: &str, widget: &impl IsA<gtk4::Widget>) -> gtk4::Box {
-    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
     let lbl = gtk4::Label::new(Some(name));
+    lbl.add_css_class("settings-label");
     lbl.set_width_chars(12);
     lbl.set_halign(gtk4::Align::Start);
     widget.set_hexpand(true);

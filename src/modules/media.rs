@@ -311,9 +311,9 @@ fn format_time(us: i64) -> String {
 pub struct MediaViews {
     pub page: gtk4::Box,
     pub ear_art: gtk4::Picture,
-    pub ear_fallback: gtk4::Label,
+    pub ear_fallback: gtk4::Image,
     art_picture: gtk4::Picture,
-    art_fallback: gtk4::Label,
+    art_fallback: gtk4::Image,
     title_label: gtk4::Label,
     artist_label: gtk4::Label,
     play_btn: gtk4::Button,
@@ -326,33 +326,34 @@ pub struct MediaViews {
 
 impl MediaViews {
     pub fn build(backend: MediaBackend) -> Self {
-        let page = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        let page = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
         page.set_vexpand(true);
         page.set_valign(gtk4::Align::Center);
-        page.set_margin_top(4);
+        page.set_margin_top(2);
 
         // Top row: album art + track info + transport controls.
-        let top_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 14);
+        let top_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
         top_row.set_valign(gtk4::Align::Center);
 
         let art_frame = gtk4::Overlay::new();
         art_frame.add_css_class("media-art-frame");
-        art_frame.set_size_request(76, 76);
+        art_frame.set_size_request(72, 72);
         art_frame.set_overflow(gtk4::Overflow::Hidden);
 
-        let art_fallback = gtk4::Label::new(Some("♫"));
+        let art_fallback = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
         art_fallback.add_css_class("media-art-fallback");
-        art_fallback.set_size_request(76, 76);
+        art_fallback.set_pixel_size(26);
+        art_fallback.set_size_request(72, 72);
 
         let art_picture = gtk4::Picture::new();
         art_picture.set_content_fit(gtk4::ContentFit::Cover);
-        art_picture.set_size_request(76, 76);
+        art_picture.set_size_request(72, 72);
         art_picture.set_visible(false);
 
         art_frame.set_child(Some(&art_fallback));
         art_frame.add_overlay(&art_picture);
 
-        let info_col = gtk4::Box::new(gtk4::Orientation::Vertical, 3);
+        let info_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         info_col.set_hexpand(true);
         info_col.set_valign(gtk4::Align::Center);
 
@@ -360,15 +361,15 @@ impl MediaViews {
         title_label.add_css_class("media-title");
         title_label.set_halign(gtk4::Align::Start);
         title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        title_label.set_max_width_chars(26);
+        title_label.set_max_width_chars(28);
 
         let artist_label = gtk4::Label::new(Some("Play music or a video to control it here"));
         artist_label.add_css_class("media-artist");
         artist_label.set_halign(gtk4::Align::Start);
         artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        artist_label.set_max_width_chars(30);
+        artist_label.set_max_width_chars(32);
 
-        let controls = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        let controls = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         controls.set_margin_top(6);
         controls.set_valign(gtk4::Align::Center);
 
@@ -428,8 +429,9 @@ impl MediaViews {
         ear_art.set_size_request(22, 22);
         ear_art.set_visible(false);
 
-        let ear_fallback = gtk4::Label::new(Some("♫"));
+        let ear_fallback = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
         ear_fallback.add_css_class("ear-icon");
+        ear_fallback.set_pixel_size(13);
 
         // Wire transport buttons.
         {
