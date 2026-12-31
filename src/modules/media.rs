@@ -381,7 +381,7 @@ impl MediaViews {
         art_frame.set_child(Some(&art_fallback));
         art_frame.add_overlay(&art_picture);
 
-        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 18);
+        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 24);
         right_col.set_hexpand(true);
         right_col.set_vexpand(true);
         right_col.set_valign(gtk4::Align::Center);
