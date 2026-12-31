@@ -74,10 +74,13 @@ impl ShelfViews {
         empty_box.append(&drop_icon);
         empty_box.append(&drop_lbl);
 
-        // Horizontal scrollable strip of parked item tiles inside a clean dark tray.
+        // Horizontal scrollable strip of parked item tiles filling the tray height cleanly.
         let list_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-        list_box.set_valign(gtk4::Align::Center);
+        list_box.set_valign(gtk4::Align::Fill);
+        list_box.set_vexpand(true);
         list_box.set_halign(gtk4::Align::Start);
+        list_box.set_margin_top(10);
+        list_box.set_margin_bottom(10);
         list_box.set_margin_start(10);
         list_box.set_margin_end(10);
 
@@ -305,15 +308,17 @@ impl ShelfViews {
     fn build_item_card(&self, item: &ShelfItem) -> gtk4::Overlay {
         let overlay = gtk4::Overlay::new();
         overlay.add_css_class("shelf-card");
-        overlay.set_size_request(86, 86);
+        overlay.set_vexpand(true);
+        overlay.set_valign(gtk4::Align::Fill);
+        overlay.set_size_request(104, 100);
 
-        let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         vbox.set_halign(gtk4::Align::Center);
         vbox.set_valign(gtk4::Align::Center);
-        vbox.set_margin_top(6);
-        vbox.set_margin_bottom(4);
-        vbox.set_margin_start(6);
-        vbox.set_margin_end(6);
+        vbox.set_margin_top(8);
+        vbox.set_margin_bottom(8);
+        vbox.set_margin_start(8);
+        vbox.set_margin_end(8);
 
         // Render a crisp thumbnail for image files, or a native symbolic icon otherwise.
         if is_image_path(&item.path)
@@ -322,7 +327,7 @@ impl ShelfViews {
             let pic = gtk4::Picture::for_paintable(&texture);
             pic.add_css_class("shelf-thumb");
             pic.set_content_fit(gtk4::ContentFit::Cover);
-            pic.set_size_request(48, 48);
+            pic.set_size_request(60, 60);
             pic.set_overflow(gtk4::Overflow::Hidden);
             vbox.append(&pic);
         } else {
@@ -332,7 +337,7 @@ impl ShelfViews {
                 "text-x-generic-symbolic"
             };
             let icon = gtk4::Image::from_icon_name(icon_name);
-            icon.set_pixel_size(32);
+            icon.set_pixel_size(36);
             icon.add_css_class("shelf-file-icon");
             vbox.append(&icon);
         }
@@ -340,7 +345,7 @@ impl ShelfViews {
         let lbl = gtk4::Label::new(Some(&item.display_name));
         lbl.add_css_class("shelf-card-name");
         lbl.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
-        lbl.set_max_width_chars(10);
+        lbl.set_max_width_chars(12);
         vbox.append(&lbl);
 
         overlay.set_child(Some(&vbox));

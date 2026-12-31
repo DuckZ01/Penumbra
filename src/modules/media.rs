@@ -348,17 +348,17 @@ impl MediaViews {
 
         let art_frame = gtk4::Overlay::new();
         art_frame.add_css_class("media-art-frame");
-        art_frame.set_size_request(84, 84);
+        art_frame.set_size_request(96, 96);
         art_frame.set_overflow(gtk4::Overflow::Hidden);
 
         let art_fallback = gtk4::Image::from_icon_name("audio-x-generic-symbolic");
         art_fallback.add_css_class("media-art-fallback");
-        art_fallback.set_pixel_size(30);
-        art_fallback.set_size_request(84, 84);
+        art_fallback.set_pixel_size(34);
+        art_fallback.set_size_request(96, 96);
 
         let art_picture = gtk4::Picture::new();
         art_picture.set_content_fit(gtk4::ContentFit::Cover);
-        art_picture.set_size_request(84, 84);
+        art_picture.set_size_request(96, 96);
         art_picture.set_visible(false);
 
         art_frame.set_child(Some(&art_fallback));

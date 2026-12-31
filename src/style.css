@@ -176,25 +176,25 @@ button.menu-tile:active {
 }
 
 .media-title {
-    font-size: 13.5px;
+    font-size: 15px;
     font-weight: 700;
     color: #ffffff;
 }
 
 .media-artist {
-    font-size: 11.5px;
+    font-size: 12px;
     color: rgba(255, 255, 255, 0.56);
 }
 
 .media-ctrl-btn {
-    background: rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.08);
     color: rgba(255, 255, 255, 0.88);
     border: none;
     border-radius: 50%;
-    min-width: 30px;
-    min-height: 30px;
+    min-width: 34px;
+    min-height: 34px;
     padding: 0;
-    -gtk-icon-size: 13px;
+    -gtk-icon-size: 14px;
     transition: background-color 140ms ease, color 140ms ease;
 }
 
@@ -206,9 +206,9 @@ button.menu-tile:active {
 .media-play-btn {
     background: @penumbra_accent;
     color: @penumbra_accent_fg;
-    min-width: 36px;
-    min-height: 36px;
-    -gtk-icon-size: 15px;
+    min-width: 42px;
+    min-height: 42px;
+    -gtk-icon-size: 17px;
 }
 
 .media-play-btn:hover {
