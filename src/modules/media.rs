@@ -327,6 +327,7 @@ pub struct MediaViews {
     pub page: gtk4::Box,
     pub ear_art: gtk4::Picture,
     pub ear_fallback: gtk4::Image,
+    art_frame: gtk4::Overlay,
     art_picture: gtk4::Picture,
     art_fallback: gtk4::Image,
     title_label: gtk4::Label,
@@ -543,6 +544,7 @@ impl MediaViews {
             page,
             ear_art,
             ear_fallback,
+            art_frame,
             art_picture,
             art_fallback,
             title_label,
@@ -560,6 +562,16 @@ impl MediaViews {
             updating_scale,
             updating_vol,
         }
+    }
+
+    /// Dynamically sizes the square album art to fill the available vertical space
+    /// inside the Media card for the current Open height.
+    pub fn update_for_content_height(&self, content_h: i32) {
+        let size = (content_h - 92).clamp(72, 168);
+        self.art_frame.set_size_request(size, size);
+        self.art_picture.set_size_request(size, size);
+        self.art_fallback.set_size_request(size, size);
+        self.art_fallback.set_pixel_size((size / 3).clamp(24, 52));
     }
 
     pub fn apply_snapshot(&self, snap: &MediaSnapshot) {

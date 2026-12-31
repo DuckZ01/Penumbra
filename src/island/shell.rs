@@ -178,6 +178,11 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     let media_backend = MediaBackend::start();
     let audio_viz = AudioVisualizer::start(&initial_accent);
     let media_views = Rc::new(MediaViews::build(media_backend.clone()));
+    {
+        let st = shared.borrow();
+        let (_, th) = st.target_dimensions(IslandState::Expanded);
+        media_views.update_for_content_height(th.round() as i32 - st.base_notch().1);
+    }
     let shelf_views = ShelfViews::build();
     let timer_views = TimerViews::build();
     let camera_views = CameraViews::build();
@@ -343,6 +348,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         &expanded_box,
         &accent_provider,
         &audio_viz,
+        &media_views,
     );
     stack.add_named(&settings_page, Some("settings"));
 
@@ -979,6 +985,7 @@ fn build_settings_page(
     expanded_box: &gtk4::Box,
     accent_provider: &gtk4::CssProvider,
     audio_viz: &AudioVisualizer,
+    media_views: &Rc<MediaViews>,
 ) -> gtk4::Box {
     let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
     vbox.set_margin_start(2);
@@ -1225,16 +1232,19 @@ fn build_settings_page(
         let shared = shared.clone();
         let pill = pill.clone();
         let expanded_clip = expanded_clip.clone();
+        let media_views = media_views.clone();
         exp_h_scale.connect_value_changed(move |sc| {
             let h = sc.value().round() as i32;
             let mut st = shared.borrow_mut();
             st.config.notch_override.expanded_height = h;
             let _ = st.config.save();
+            let nh = st.base_notch().1;
+            let ch = (h - nh).max(0);
+            media_views.update_for_content_height(ch);
             if st.island_state == IslandState::Expanded {
                 st.current_height = h as f64;
                 let w = st.current_width.round() as i32;
-                let nh = st.base_notch().1;
-                set_clip_exact_size(&expanded_clip, w, (h - nh).max(0));
+                set_clip_exact_size(&expanded_clip, w, ch);
                 pill.set_size_request(w, h);
             }
         });
