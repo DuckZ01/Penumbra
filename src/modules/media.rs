@@ -577,6 +577,7 @@ impl MediaViews {
         lyrics_btn.add_css_class("media-lyrics-btn");
         lyrics_btn.set_valign(gtk4::Align::Start);
         lyrics_btn.set_halign(gtk4::Align::End);
+        lyrics_btn.set_sensitive(false);
         lyrics_btn.set_tooltip_text(Some("Lyrics"));
 
         title_row.append(&title_box);
@@ -917,6 +918,7 @@ impl MediaViews {
             self.prev_btn.set_sensitive(false);
             self.play_btn.set_sensitive(false);
             self.next_btn.set_sensitive(false);
+            self.lyrics_btn.set_sensitive(false);
             self.pos_label.set_text("0:00");
             self.len_label.set_text("0:00");
             self.scrub_scale.set_sensitive(false);
@@ -959,9 +961,17 @@ impl MediaViews {
             });
         }
 
+        let lyrics_guard = self.lyrics_state.lock().map(|g| g.clone()).unwrap_or_default();
+        let has_lyrics = matches!(lyrics_guard, LyricsData::Synced(_) | LyricsData::Plain(_));
+        self.lyrics_btn.set_sensitive(has_lyrics);
+        if !has_lyrics && !matches!(lyrics_guard, LyricsData::Loading) && self.lyrics_btn.is_active() {
+            self.lyrics_btn.set_active(false);
+            self.right_stack.set_visible_child_name("controls");
+        }
+
         // Update continuous scrolling lyrics reel when active.
         if self.lyrics_btn.is_active() {
-            let guard = self.lyrics_state.lock().map(|g| g.clone()).unwrap_or_default();
+            let guard = lyrics_guard;
             let sig = match &guard {
                 LyricsData::Idle => "idle".to_string(),
                 LyricsData::Loading => format!("loading:{}", *self.last_lyrics_key.borrow()),
