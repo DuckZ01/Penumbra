@@ -49,6 +49,9 @@ impl ModuleId {
     }
 }
 
+pub const EXPANDED_WIDTH: i32 = 520;
+pub const EXPANDED_HEIGHT: i32 = 300;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotchOverride {
@@ -56,8 +59,6 @@ pub struct NotchOverride {
     pub width: i32,
     pub height: i32,
     pub top_offset: i32,
-    pub expanded_width: i32,
-    pub expanded_height: i32,
 }
 
 impl Default for NotchOverride {
@@ -67,8 +68,6 @@ impl Default for NotchOverride {
             width: 200,
             height: 36,
             top_offset: 0,
-            expanded_width: 455,
-            expanded_height: 215,
         }
     }
 }
@@ -77,7 +76,6 @@ impl Default for NotchOverride {
 #[serde(default)]
 pub struct Config {
     pub default_module: ModuleId,
-    pub accent_color: String,
     pub smart_overrides: bool,
     pub ambient_ears_enabled: bool,
     pub hud_enabled: bool,
@@ -91,7 +89,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             default_module: ModuleId::Media,
-            accent_color: "#f4f4f6".to_string(),
             smart_overrides: true,
             ambient_ears_enabled: true,
             hud_enabled: true,
@@ -114,10 +111,8 @@ impl Config {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(contents) = fs::read_to_string(&path)
-            && let Ok(mut cfg) = toml::from_str::<Config>(&contents)
+            && let Ok(cfg) = toml::from_str::<Config>(&contents)
         {
-            cfg.notch_override.expanded_width = cfg.notch_override.expanded_width.clamp(455, 520);
-            cfg.notch_override.expanded_height = cfg.notch_override.expanded_height.clamp(215, 300);
             return cfg;
         }
         let cfg = Self::default();

@@ -49,13 +49,13 @@ impl CameraViews {
         page.set_halign(gtk4::Align::Fill);
 
         let stack = gtk4::Stack::new();
+        stack.add_css_class("camera-frame");
+        stack.set_overflow(gtk4::Overflow::Hidden);
         stack.set_vexpand(true);
         stack.set_hexpand(true);
 
-        // Live preview view: responsive rounded viewport with ContentFit::Cover (no stretching)
-        // that scales cleanly to any Open width / Open height.
+        // Live preview view: responsive rounded viewport with ContentFit::Cover (no stretching).
         let preview_overlay = gtk4::Overlay::new();
-        preview_overlay.add_css_class("camera-frame");
         preview_overlay.set_hexpand(true);
         preview_overlay.set_vexpand(true);
         preview_overlay.set_halign(gtk4::Align::Fill);

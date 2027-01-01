@@ -41,11 +41,13 @@ impl ShelfViews {
         page.set_vexpand(true);
         page.set_hexpand(true);
 
-        // Top mini-bar inside shelf: item count + Paste + Clear buttons.
+        // Top mini-bar inside shelf: live item count + Paste + Clear buttons.
         let top_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        let count_label = gtk4::Label::new(Some("Drop files, images, or text onto the notch"));
+        let count_label = gtk4::Label::new(Some("0 parked"));
         count_label.add_css_class("shelf-hint");
         count_label.set_halign(gtk4::Align::Start);
+        count_label.set_valign(gtk4::Align::Center);
+        count_label.set_margin_start(2);
         count_label.set_hexpand(true);
 
         let paste_btn = gtk4::Button::with_label("Paste");
@@ -68,7 +70,6 @@ impl ShelfViews {
         empty_box.set_valign(gtk4::Align::Fill);
         empty_box.set_halign(gtk4::Align::Fill);
         empty_box.set_margin_top(2);
-        empty_box.set_margin_bottom(6);
 
         let drop_icon = gtk4::Image::from_icon_name("document-send-symbolic");
         drop_icon.set_pixel_size(24);
@@ -76,7 +77,7 @@ impl ShelfViews {
         drop_icon.set_valign(gtk4::Align::End);
         drop_icon.set_vexpand(true);
 
-        let drop_lbl = gtk4::Label::new(Some("Drop here to park • Drag out anywhere"));
+        let drop_lbl = gtk4::Label::new(Some("Drop files to park"));
         drop_lbl.add_css_class("shelf-drop-label");
         drop_lbl.set_valign(gtk4::Align::Start);
         drop_lbl.set_vexpand(true);
@@ -318,10 +319,9 @@ impl ShelfViews {
         let count = self.items.borrow().len();
         glib::timeout_add_local_once(std::time::Duration::from_millis(1400), move || {
             if count == 0 {
-                lbl.set_text("Drop files, images, or text onto the notch");
+                lbl.set_text("0 parked");
             } else {
-                let plural = if count == 1 { "item" } else { "items" };
-                lbl.set_text(&format!("{count} {plural} parked • click for actions"));
+                lbl.set_text(&format!("{count} parked"));
             }
         });
     }
@@ -429,19 +429,14 @@ impl ShelfViews {
             stack.set_visible_child_name("empty");
             self.clear_btn.set_visible(false);
             self.action_bar.set_visible(false);
-            self.count_label
-                .set_text("Drop files, images, or text onto the notch");
+            self.count_label.set_text("0 parked");
             return;
         }
 
         stack.set_visible_child_name("items");
         self.clear_btn.set_visible(true);
-        let plural = if snapshot.len() == 1 { "item" } else { "items" };
-        self.count_label.set_text(&format!(
-            "{} {} parked • click for actions",
-            snapshot.len(),
-            plural
-        ));
+        self.count_label
+            .set_text(&format!("{} parked", snapshot.len()));
 
         let sel_id = *self.selected_id.borrow();
         let selected_item = sel_id.and_then(|id| snapshot.iter().find(|it| it.id == id));

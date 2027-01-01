@@ -63,7 +63,10 @@ fn load_css() {
         // If the user's desktop icon theme is missing standard symbolic icons,
         // fall back cleanly to Adwaita so UI buttons never show missing-icon placeholders.
         let theme = gtk4::IconTheme::for_display(&display);
-        if !theme.has_icon("view-pin-symbolic") || !theme.has_icon("color-select-symbolic") {
+        if !theme.has_icon("view-pin-symbolic")
+            || !theme.has_icon("color-select-symbolic")
+            || !theme.has_icon("view-grid-symbolic")
+        {
             let settings = gtk4::Settings::for_display(&display);
             settings.set_gtk_icon_theme_name(Some("Adwaita"));
         }

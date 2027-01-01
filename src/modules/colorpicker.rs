@@ -30,7 +30,11 @@ impl Rgb {
         format!("rgb({}, {}, {})", self.r, self.g, self.b)
     }
 
-    fn hsl_css(&self) -> String {
+    fn rgb_compact(&self) -> String {
+        format!("{}, {}, {}", self.r, self.g, self.b)
+    }
+
+    fn hsl_values(&self) -> (i32, i32, i32) {
         let r = self.r as f64 / 255.0;
         let g = self.g as f64 / 255.0;
         let b = self.b as f64 / 255.0;
@@ -56,12 +60,34 @@ impl Rgb {
             h *= 60.0;
             (h, s)
         };
-        format!(
-            "hsl({}, {}%, {}%)",
+        (
             h.round() as i32,
             (s * 100.0).round() as i32,
-            (l * 100.0).round() as i32
+            (l * 100.0).round() as i32,
         )
+    }
+
+    fn hsl_css(&self) -> String {
+        let (h, s, l) = self.hsl_values();
+        format!("hsl({h}, {s}%, {l}%)")
+    }
+
+    fn hsl_compact(&self) -> String {
+        let (h, s, l) = self.hsl_values();
+        format!("{h}° {s}% {l}%")
+    }
+
+    fn contrast_on_black(&self) -> f64 {
+        let lin = |c: u8| {
+            let v = c as f64 / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let l = 0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b);
+        (l + 0.05) / 0.05
     }
 }
 
@@ -75,9 +101,13 @@ pub struct ColorPickerViews {
     pub page: gtk4::Box,
     current: Rc<RefCell<Rgb>>,
     recent: Rc<RefCell<Vec<Rgb>>>,
+    glow_provider: gtk4::CssProvider,
     swatch_area: gtk4::DrawingArea,
     hex_label: gtk4::Label,
     status_label: gtk4::Label,
+    hex_val_label: gtk4::Label,
+    rgb_val_label: gtk4::Label,
+    hsl_val_label: gtk4::Label,
     recent_row: gtk4::Box,
     on_pick_start: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     on_pick_done: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
@@ -98,29 +128,42 @@ impl ColorPickerViews {
         let recent = Rc::new(RefCell::new(recent_loaded));
         let picked_channel: Arc<Mutex<Option<Rgb>>> = Arc::new(Mutex::new(None));
 
+        let glow_provider = gtk4::CssProvider::new();
+        if let Some(display) = gtk4::gdk::Display::default() {
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &glow_provider,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+
         let page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         page.set_vexpand(true);
         page.set_hexpand(true);
         page.set_valign(gtk4::Align::Fill);
         page.set_halign(gtk4::Align::Fill);
 
-        // Main OLED card: large live swatch on the left, Pick + copy formats + recent palette on the right.
+        // Sits directly on the pitch-black island canvas with a subtle ambient glow behind the swatch.
         let card = gtk4::Box::new(gtk4::Orientation::Horizontal, 14);
-        card.add_css_class("media-card");
+        card.add_css_class("color-card");
         card.set_vexpand(true);
         card.set_hexpand(true);
         card.set_valign(gtk4::Align::Fill);
 
         let swatch_area = gtk4::DrawingArea::new();
-        swatch_area.set_size_request(140, 140);
+        swatch_area.set_size_request(184, 184);
         swatch_area.set_vexpand(false);
         swatch_area.set_valign(gtk4::Align::Center);
         {
             let cur = current.clone();
             swatch_area.set_draw_func(move |_, cr, w, h| {
                 let c = *cur.borrow();
-                let r = 14.0;
-                draw_rounded_rect(cr, 0.0, 0.0, w as f64, h as f64, r);
+                let wf = w as f64;
+                let hf = h as f64;
+                let r = 15.0;
+
+                // Main color fill
+                draw_rounded_rect(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, r);
                 cr.set_source_rgba(
                     c.r as f64 / 255.0,
                     c.g as f64 / 255.0,
@@ -128,28 +171,39 @@ impl ColorPickerViews {
                     1.0,
                 );
                 let _ = cr.fill();
+
+                // Subtle machined inner hairline so very dark swatches stay crisp against #000000
+                draw_rounded_rect(cr, 0.5, 0.5, wf - 1.0, hf - 1.0, r);
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
+                cr.set_line_width(1.0);
+                let _ = cr.stroke();
             });
         }
 
-        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
         right_col.set_hexpand(true);
         right_col.set_vexpand(true);
         right_col.set_valign(gtk4::Align::Center);
 
-        // Top row: Hex readout + status + Pick Color button.
+        // Top row: Hex readout + contrast metric + Pick Color button.
         let top_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         top_row.set_hexpand(true);
 
-        let info_col = gtk4::Box::new(gtk4::Orientation::Vertical, 1);
+        let info_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         info_col.set_hexpand(true);
         info_col.set_valign(gtk4::Align::Center);
 
         let hex_label = gtk4::Label::new(Some(&initial.hex().to_uppercase()));
         hex_label.add_css_class("color-hex-title");
+        apply_tabular_nums(&hex_label);
         hex_label.set_halign(gtk4::Align::Start);
 
-        let status_label = gtk4::Label::new(Some("Click Pick to sample screen"));
-        status_label.add_css_class("shelf-hint");
+        let status_label = gtk4::Label::new(Some(&format!(
+            "{:.1}:1 on black",
+            initial.contrast_on_black()
+        )));
+        status_label.add_css_class("color-status");
+        apply_tabular_nums(&status_label);
         status_label.set_halign(gtk4::Align::Start);
         status_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
 
@@ -157,9 +211,9 @@ impl ColorPickerViews {
         info_col.append(&status_label);
 
         let pick_btn = gtk4::Button::new();
-        pick_btn.add_css_class("timer-start-btn");
+        pick_btn.add_css_class("color-pick-btn");
         pick_btn.set_valign(gtk4::Align::Center);
-        let pick_inner = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
+        let pick_inner = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         let pick_icon = gtk4::Image::from_icon_name("color-select-symbolic");
         pick_icon.set_pixel_size(13);
         let pick_lbl = gtk4::Label::new(Some("Pick"));
@@ -170,28 +224,26 @@ impl ColorPickerViews {
         top_row.append(&info_col);
         top_row.append(&pick_btn);
 
-        // Middle row: one-click Copy HEX / RGB / HSL buttons.
+        // Middle row: one-click live value chips (HEX / RGB / HSL).
         let copy_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        copy_row.set_homogeneous(true);
+        copy_row.set_homogeneous(false);
         copy_row.set_hexpand(true);
 
-        let copy_hex_btn = gtk4::Button::with_label("Copy HEX");
-        copy_hex_btn.add_css_class("timer-preset-btn");
-
-        let copy_rgb_btn = gtk4::Button::with_label("Copy RGB");
-        copy_rgb_btn.add_css_class("timer-preset-btn");
-
-        let copy_hsl_btn = gtk4::Button::with_label("Copy HSL");
-        copy_hsl_btn.add_css_class("timer-preset-btn");
+        let (copy_hex_btn, hex_val_label) = build_format_chip("HEX", &initial.hex().to_uppercase());
+        let (copy_rgb_btn, rgb_val_label) = build_format_chip("RGB", &initial.rgb_compact());
+        let (copy_hsl_btn, hsl_val_label) = build_format_chip("HSL", &initial.hsl_compact());
+        copy_hex_btn.set_hexpand(true);
+        copy_rgb_btn.set_hexpand(true);
+        copy_hsl_btn.set_hexpand(true);
 
         copy_row.append(&copy_hex_btn);
         copy_row.append(&copy_rgb_btn);
         copy_row.append(&copy_hsl_btn);
 
         // Bottom row: labeled Recent picked swatches.
-        let recent_section = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
-        let recent_lbl = gtk4::Label::new(Some("Recent"));
-        recent_lbl.add_css_class("shelf-hint");
+        let recent_section = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        let recent_lbl = gtk4::Label::new(Some("RECENT"));
+        recent_lbl.add_css_class("color-section-lbl");
         recent_lbl.set_halign(gtk4::Align::Start);
 
         let recent_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -213,13 +265,19 @@ impl ColorPickerViews {
             page,
             current,
             recent,
+            glow_provider,
             swatch_area,
             hex_label,
             status_label,
+            hex_val_label,
+            rgb_val_label,
+            hsl_val_label,
             recent_row,
             on_pick_start: Rc::new(RefCell::new(None)),
             on_pick_done: Rc::new(RefCell::new(None)),
         };
+
+        views.apply_glow(initial);
 
         // Wire Pick button (retracts notch immediately, picks a pixel via niri / hyprpicker /
         // XDG Desktop Portal on a background thread, then re-expands to Color Picker once picked).
@@ -302,9 +360,25 @@ impl ColorPickerViews {
         *self.on_pick_done.borrow_mut() = Some(Rc::new(on_done));
     }
 
+    fn apply_glow(&self, rgb: Rgb) {
+        // `closest-side` ensures the radial glow fades cleanly to 0 before touching any box edge.
+        let css = format!(
+            ".color-card {{\n    background: radial-gradient(circle closest-side at 24% 50%, rgba({}, {}, {}, 0.24) 0%, rgba({}, {}, {}, 0.08) 58%, rgba(0, 0, 0, 0) 100%);\n}}\n",
+            rgb.r, rgb.g, rgb.b, rgb.r, rgb.g, rgb.b
+        );
+        self.glow_provider.load_from_string(&css);
+    }
+
     fn select_color(&self, rgb: Rgb, record: bool) {
         *self.current.borrow_mut() = rgb;
-        self.hex_label.set_text(&rgb.hex().to_uppercase());
+        let hex_up = rgb.hex().to_uppercase();
+        self.hex_label.set_text(&hex_up);
+        self.hex_val_label.set_text(&hex_up);
+        self.rgb_val_label.set_text(&rgb.rgb_compact());
+        self.hsl_val_label.set_text(&rgb.hsl_compact());
+        self.status_label
+            .set_text(&format!("{:.1}:1 on black", rgb.contrast_on_black()));
+        self.apply_glow(rgb);
         self.swatch_area.queue_draw();
 
         if record {
@@ -320,8 +394,10 @@ impl ColorPickerViews {
     fn flash_status(&self, msg: &str) {
         self.status_label.set_text(msg);
         let lbl = self.status_label.clone();
-        glib::timeout_add_local_once(Duration::from_millis(2000), move || {
-            lbl.set_text("Click Pick to sample screen");
+        let cur = self.current.clone();
+        glib::timeout_add_local_once(Duration::from_millis(1800), move || {
+            let c = *cur.borrow();
+            lbl.set_text(&format!("{:.1}:1 on black", c.contrast_on_black()));
         });
     }
 
@@ -334,12 +410,12 @@ impl ColorPickerViews {
         let list = self.recent.borrow().clone();
         for rgb in list {
             let area = gtk4::DrawingArea::new();
-            area.set_size_request(20, 20);
+            area.set_size_request(22, 22);
             let is_sel = rgb == active;
             area.set_draw_func(move |_, cr, w, h| {
                 let cx = w as f64 / 2.0;
                 let cy = h as f64 / 2.0;
-                let radius = (w.min(h) as f64 / 2.0) - if is_sel { 2.5 } else { 1.0 };
+                let radius = (w.min(h) as f64 / 2.0) - if is_sel { 3.0 } else { 1.5 };
                 cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
                 cr.set_source_rgba(
                     rgb.r as f64 / 255.0,
@@ -348,9 +424,14 @@ impl ColorPickerViews {
                     1.0,
                 );
                 let _ = cr.fill();
+                // Subtle hairline around each recent dot so dark swatches remain visible.
+                cr.arc(cx, cy, radius, 0.0, std::f64::consts::TAU);
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
+                cr.set_line_width(1.0);
+                let _ = cr.stroke();
                 if is_sel {
-                    cr.arc(cx, cy, (w.min(h) as f64 / 2.0) - 0.8, 0.0, std::f64::consts::TAU);
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.9);
+                    cr.arc(cx, cy, (w.min(h) as f64 / 2.0) - 1.0, 0.0, std::f64::consts::TAU);
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
                     cr.set_line_width(1.5);
                     let _ = cr.stroke();
                 }
@@ -489,6 +570,36 @@ fn save_colors(recent: &[Rgb]) {
     if let Ok(raw) = toml::to_string_pretty(&store) {
         let _ = fs::write(path, raw);
     }
+}
+
+fn build_format_chip(tag: &str, value: &str) -> (gtk4::Button, gtk4::Label) {
+    let btn = gtk4::Button::new();
+    btn.add_css_class("color-chip-btn");
+    btn.set_tooltip_text(Some(&format!("Copy {tag}")));
+
+    let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    vbox.set_halign(gtk4::Align::Start);
+    vbox.set_valign(gtk4::Align::Center);
+
+    let tag_lbl = gtk4::Label::new(Some(tag));
+    tag_lbl.add_css_class("color-chip-tag");
+    tag_lbl.set_halign(gtk4::Align::Start);
+
+    let val_lbl = gtk4::Label::new(Some(value));
+    val_lbl.add_css_class("color-chip-val");
+    apply_tabular_nums(&val_lbl);
+    val_lbl.set_halign(gtk4::Align::Start);
+
+    vbox.append(&tag_lbl);
+    vbox.append(&val_lbl);
+    btn.set_child(Some(&vbox));
+    (btn, val_lbl)
+}
+
+fn apply_tabular_nums(label: &gtk4::Label) {
+    let attrs = gtk4::pango::AttrList::new();
+    attrs.insert(gtk4::pango::AttrFontFeatures::new("tnum"));
+    label.set_attributes(Some(&attrs));
 }
 
 fn draw_rounded_rect(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {

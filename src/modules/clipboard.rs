@@ -35,9 +35,11 @@ impl ClipboardViews {
 
         let top_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         top_bar.set_visible(false);
-        let hint_lbl = gtk4::Label::new(Some("Click any entry to copy"));
+        let hint_lbl = gtk4::Label::new(Some("0 items"));
         hint_lbl.add_css_class("shelf-hint");
         hint_lbl.set_halign(gtk4::Align::Start);
+        hint_lbl.set_valign(gtk4::Align::Center);
+        hint_lbl.set_margin_start(2);
         hint_lbl.set_hexpand(true);
 
         let clear_btn = gtk4::Button::with_label("Clear");
@@ -47,12 +49,10 @@ impl ClipboardViews {
         top_bar.append(&clear_btn);
         page.append(&top_bar);
 
-        let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
+        let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         list_box.set_vexpand(true);
-        list_box.set_margin_top(8);
-        list_box.set_margin_bottom(8);
-        list_box.set_margin_start(8);
-        list_box.set_margin_end(8);
+        list_box.set_margin_top(2);
+        list_box.set_margin_bottom(2);
 
         let scroller = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -61,10 +61,10 @@ impl ClipboardViews {
             .hexpand(true)
             .child(&list_box)
             .build();
-        scroller.add_css_class("shelf-tray");
+        scroller.add_css_class("clip-scroller");
 
-        // Styled empty-state card matching File Shelf's visual language.
-        let empty_card = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
+        // Clean empty state matching File Shelf.
+        let empty_card = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         empty_card.add_css_class("clip-empty-card");
         empty_card.set_vexpand(true);
         empty_card.set_hexpand(true);
@@ -77,17 +77,13 @@ impl ClipboardViews {
         empty_icon.set_vexpand(true);
         empty_icon.set_valign(gtk4::Align::End);
 
-        let empty_title = gtk4::Label::new(Some("Clipboard is empty"));
+        let empty_title = gtk4::Label::new(Some("Clipboard empty"));
         empty_title.add_css_class("clip-empty-title");
-
-        let empty_sub = gtk4::Label::new(Some("Copy text anywhere to save it here"));
-        empty_sub.add_css_class("shelf-drop-label");
-        empty_sub.set_vexpand(true);
-        empty_sub.set_valign(gtk4::Align::Start);
+        empty_title.set_vexpand(true);
+        empty_title.set_valign(gtk4::Align::Start);
 
         empty_card.append(&empty_icon);
         empty_card.append(&empty_title);
-        empty_card.append(&empty_sub);
 
         let content_stack = gtk4::Stack::new();
         content_stack.set_vexpand(true);
@@ -148,6 +144,13 @@ impl ClipboardViews {
                         content_stack.set_visible_child_name("empty");
                     } else {
                         content_stack.set_visible_child_name("items");
+                        let count_text = if items.len() == 1 {
+                            "1 item".to_string()
+                        } else {
+                            format!("{} items", items.len())
+                        };
+                        hint_lbl.set_text(&count_text);
+
                         for entry in items {
                             let preview = entry
                                 .lines()
@@ -158,21 +161,36 @@ impl ClipboardViews {
 
                             let row_btn = gtk4::Button::new();
                             row_btn.add_css_class("clip-row");
+
+                            let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+                            row_box.set_hexpand(true);
+
                             let lbl = gtk4::Label::new(Some(&preview));
+                            lbl.set_hexpand(true);
                             lbl.set_halign(gtk4::Align::Start);
                             lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-                            lbl.set_max_width_chars(46);
-                            row_btn.set_child(Some(&lbl));
+                            lbl.set_max_width_chars(44);
+
+                            let copy_ico = gtk4::Image::from_icon_name("edit-copy-symbolic");
+                            copy_ico.add_css_class("clip-row-copy");
+                            copy_ico.set_pixel_size(12);
+                            copy_ico.set_valign(gtk4::Align::Center);
+
+                            row_box.append(&lbl);
+                            row_box.append(&copy_ico);
+                            row_btn.set_child(Some(&row_box));
 
                             let text_to_copy = entry.clone();
                             let hint_for_click = hint_lbl.clone();
+                            let restored = count_text.clone();
                             row_btn.connect_clicked(move |_| {
                                 if copy_text(&text_to_copy) {
-                                    hint_for_click.set_text("Copied!");
+                                    hint_for_click.set_text("Copied");
                                     let h = hint_for_click.clone();
+                                    let r = restored.clone();
                                     glib::timeout_add_local_once(
                                         Duration::from_millis(1200),
-                                        move || h.set_text("Click any entry to copy"),
+                                        move || h.set_text(&r),
                                     );
                                 }
                             });

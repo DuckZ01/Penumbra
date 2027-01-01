@@ -1,3 +1,8 @@
+@define-color penumbra_ink #f2f2f6;
+@define-color penumbra_ink_dark #0a0a0d;
+@define-color penumbra_amber #ffb86c;
+@define-color penumbra_green #32d76b;
+
 window.penumbra-window {
     background-color: transparent;
 }
@@ -10,7 +15,7 @@ window.penumbra-window *:drop(active) {
 /* Outer notch shell: pitch-black, zero outer border, flat top corners, soft drop shadow */
 .penumbra-pill {
     background-color: #000000;
-    color: #f4f4f6;
+    color: @penumbra_ink;
     border-radius: 16px;
     border: none;
 }
@@ -29,15 +34,15 @@ window.penumbra-window *:drop(active) {
 }
 
 .penumbra-pill.expanded {
-    border-bottom-left-radius: 24px;
-    border-bottom-right-radius: 24px;
+    border-bottom-left-radius: 26px;
+    border-bottom-right-radius: 26px;
     border: none;
-    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.68);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.76), 0 4px 12px rgba(0, 0, 0, 0.52);
 }
 
 /* Top notch-flanking strip */
 .ambient-row {
-    padding: 0 14px;
+    padding: 0 16px;
 }
 
 .penumbra-pill.ambient .ambient-row {
@@ -50,210 +55,222 @@ window.penumbra-window *:drop(active) {
 }
 
 .ear-icon {
-    color: @penumbra_accent;
+    color: rgba(242, 242, 246, 0.88);
 }
 
 .ear-art-frame {
     border-radius: 6px;
-    background: #141414;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
 .expanded-content {
-    padding: 4px 16px 14px 16px;
+    padding: 4px 16px 15px 16px;
 }
 
 .island-title {
-    font-size: 12.5px;
-    font-weight: 700;
-    letter-spacing: 0.2px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.1px;
     color: rgba(255, 255, 255, 0.92);
     margin-left: 2px;
 }
 
-/* Subtle, lower-profile top-right header actions */
+/* Unified circular top-right header controls */
 .pill-icon-btn {
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.68);
-    border: none;
+    background: rgba(255, 255, 255, 0.065);
+    color: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     border-radius: 50%;
     min-width: 24px;
     min-height: 24px;
     padding: 0;
     -gtk-icon-size: 12px;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .pill-icon-btn:hover {
     background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+
+.pill-icon-btn.active {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.22);
     color: #ffffff;
 }
 
 .pill-icon-btn:checked {
-    background: @penumbra_accent;
-    color: @penumbra_accent_fg;
-}
-
-.header-menu-btn {
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.74);
-    border: none;
-    border-radius: 999px;
-    padding: 0 10px;
-    min-height: 24px;
-    font-size: 11px;
-    font-weight: 600;
-    transition: background-color 140ms ease, color 140ms ease;
-}
-
-.header-menu-btn:hover {
-    background: rgba(255, 255, 255, 0.14);
-    color: #ffffff;
+    background: @penumbra_ink;
+    border-color: transparent;
+    color: @penumbra_ink_dark;
+    box-shadow: none;
 }
 
 .pill-btn {
-    background: #161616;
+    background: rgba(255, 255, 255, 0.065);
     color: rgba(255, 255, 255, 0.84);
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     border-radius: 999px;
     padding: 2px 11px;
     min-height: 24px;
     font-size: 11px;
     font-weight: 600;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .pill-btn:hover {
-    background: #242424;
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.15);
     color: #ffffff;
 }
 
 .pill-btn.active {
-    background: @penumbra_accent;
-    color: @penumbra_accent_fg;
+    background: @penumbra_ink;
+    border-color: transparent;
+    color: @penumbra_ink_dark;
 }
 
-/* Apps Menu (2x3 modern OS quick-switcher tiles) */
+/* Apps Menu: 4x2 Control-Center squircle grid */
 button.menu-tile {
-    background: #141414;
-    color: #f4f4f6;
-    border: none;
-    border-radius: 13px;
-    padding: 0 12px;
-    box-shadow: none;
-    transition: background-color 140ms ease;
+    background: rgba(255, 255, 255, 0.042);
+    color: @penumbra_ink;
+    border: 1px solid rgba(255, 255, 255, 0.072);
+    border-radius: 16px;
+    padding: 10px 8px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 button.menu-tile:hover {
-    background: #1f1f1f;
+    background: rgba(255, 255, 255, 0.095);
+    border-color: rgba(255, 255, 255, 0.15);
 }
 
 button.menu-tile:active {
-    background: #272727;
+    background: rgba(255, 255, 255, 0.14);
 }
 
 .menu-tile-badge {
-    background: rgba(255, 255, 255, 0.06);
-    border-radius: 8px;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.menu-tile-icon {
-    color: @penumbra_accent;
-}
+.menu-tile-badge.tile-media       { background: rgba(251, 113, 133, 0.15); color: #fb7185; }
+.menu-tile-badge.tile-shelf       { background: rgba(96, 165, 250, 0.15);  color: #60a5fa; }
+.menu-tile-badge.tile-timer       { background: rgba(255, 184, 108, 0.15); color: #ffb86c; }
+.menu-tile-badge.tile-camera      { background: rgba(56, 189, 248, 0.15);  color: #38bdf8; }
+.menu-tile-badge.tile-notes       { background: rgba(250, 204, 21, 0.14);  color: #facc15; }
+.menu-tile-badge.tile-checklist   { background: rgba(74, 222, 128, 0.14);  color: #4ade80; }
+.menu-tile-badge.tile-clipboard   { background: rgba(167, 139, 250, 0.15); color: #a78bfa; }
+.menu-tile-badge.tile-colorpicker { background: rgba(45, 212, 191, 0.15);  color: #2dd4bf; }
 
 .menu-tile-label {
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.9);
+    color: rgba(255, 255, 255, 0.86);
 }
 
-/* Media Player */
+/* Media Player (sits directly on #000000 canvas, zero nested box) */
 .media-card {
-    background: #0d0d0d;
+    background: transparent;
     border: none;
-    border-radius: 14px;
-    padding: 12px;
+    border-radius: 16px;
+    padding: 6px 2px 2px 2px;
 }
 
 .media-art-frame {
-    border-radius: 11px;
-    background: #171717;
-    border: none;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
 }
 
 .media-art-fallback {
-    color: @penumbra_accent;
+    color: rgba(255, 255, 255, 0.34);
 }
 
 .media-title {
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 700;
+    letter-spacing: -0.1px;
     color: #ffffff;
 }
 
 .media-artist {
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.56);
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.54);
 }
 
 .media-ctrl-btn {
-    background: rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.88);
-    border: none;
+    background: rgba(255, 255, 255, 0.075);
+    color: rgba(255, 255, 255, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     border-radius: 50%;
-    min-width: 34px;
-    min-height: 34px;
+    min-width: 36px;
+    min-height: 36px;
     padding: 0;
     -gtk-icon-size: 14px;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .media-ctrl-btn:hover {
     background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.16);
     color: #ffffff;
 }
 
 .media-play-btn {
-    background: @penumbra_accent;
-    color: @penumbra_accent_fg;
-    min-width: 42px;
-    min-height: 42px;
+    background: @penumbra_ink;
+    color: @penumbra_ink_dark;
+    border: none;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
+    min-width: 44px;
+    min-height: 44px;
     -gtk-icon-size: 17px;
 }
 
 .media-play-btn:hover {
-    background: alpha(@penumbra_accent, 0.86);
-    color: @penumbra_accent_fg;
+    background: #ffffff;
+    color: @penumbra_ink_dark;
 }
 
 .media-ctrl-btn:disabled,
 .media-play-btn:disabled {
-    opacity: 0.4;
+    opacity: 0.34;
 }
 
 .media-lyrics-btn {
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.65);
-    border: none;
+    background: rgba(255, 255, 255, 0.065);
+    color: rgba(255, 255, 255, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     border-radius: 50%;
     min-width: 28px;
     min-height: 28px;
     padding: 0;
     -gtk-icon-size: 12px;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .media-lyrics-btn:hover {
     background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.16);
     color: #ffffff;
 }
 
 .media-lyrics-btn:checked {
-    background: @penumbra_accent;
-    color: @penumbra_accent_fg;
+    background: @penumbra_ink;
+    border-color: transparent;
+    color: @penumbra_ink_dark;
 }
 
 .media-lyrics-btn:disabled {
-    opacity: 0.30;
+    opacity: 0.38;
 }
 
 .lyric-line {
@@ -274,11 +291,11 @@ button.menu-tile:active {
 }
 
 .lyrics-fade-top {
-    background: linear-gradient(to bottom, #0d0d0d, rgba(13, 13, 13, 0));
+    background: linear-gradient(to bottom, #000000, rgba(0, 0, 0, 0));
 }
 
 .lyrics-fade-bottom {
-    background: linear-gradient(to top, #0d0d0d, rgba(13, 13, 13, 0));
+    background: linear-gradient(to top, #000000, rgba(0, 0, 0, 0));
 }
 
 .media-vol-btn {
@@ -299,33 +316,37 @@ button.menu-tile:active {
 }
 
 .media-time {
-    font-family: monospace;
-    font-size: 10px;
-    color: rgba(255, 255, 255, 0.48);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.46);
 }
 
-/* Sleek minimal media scrub bar: 3px trough, accent highlight, tiny hover-only knob */
+/* Sleek minimal media scrub & volume bars */
 scale.media-scrub {
     padding: 6px 0;
 }
 
 scale.media-scrub trough {
-    min-height: 3px;
+    min-height: 4px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.12);
     border: none;
 }
 
 scale.media-scrub highlight {
-    min-height: 3px;
+    min-height: 4px;
     border-radius: 999px;
-    background: @penumbra_accent;
+    background: @penumbra_ink;
     border: none;
 }
 
+scale.media-scrub:disabled highlight {
+    background: transparent;
+}
+
 scale.media-scrub slider {
-    min-width: 8px;
-    min-height: 8px;
+    min-width: 9px;
+    min-height: 9px;
     margin: 0px;
     padding: 0px;
     border-radius: 50%;
@@ -344,52 +365,54 @@ scale.media-scrub:active slider {
 /* File Shelf */
 .shelf-hint {
     font-size: 11px;
-    color: rgba(255, 255, 255, 0.5);
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.46);
 }
 
 .shelf-dropzone {
-    border: 1.5px dashed rgba(255, 255, 255, 0.15);
-    border-radius: 14px;
-    background-color: #0d0d0d;
+    border: 1px dashed rgba(255, 255, 255, 0.15);
+    border-radius: 15px;
+    background-color: rgba(255, 255, 255, 0.028);
     transition: border-color 150ms ease, background-color 150ms ease;
 }
 
 .shelf-dropzone:hover,
 .shelf-dropzone.drag-active {
-    border-color: alpha(@penumbra_accent, 0.65);
-    background-color: alpha(@penumbra_accent, 0.08);
+    border-color: rgba(96, 165, 250, 0.65);
+    background-color: rgba(96, 165, 250, 0.08);
 }
 
 .shelf-drop-icon {
-    color: @penumbra_accent;
-}
-
-.shelf-drop-label {
-    font-size: 11px;
     color: rgba(255, 255, 255, 0.52);
 }
 
+.shelf-drop-label {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.48);
+}
+
 .shelf-tray {
-    background: #0d0d0d;
-    border-radius: 14px;
-    border: none;
+    background: rgba(255, 255, 255, 0.032);
+    border-radius: 15px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .shelf-card {
-    background: #161616;
-    border: none;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     border-radius: 12px;
-    transition: background-color 140ms ease;
+    transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .shelf-card:hover {
-    background: #222222;
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.15);
 }
 
 .shelf-card.selected {
-    background: #222222;
-    outline: 1.5px solid @penumbra_accent;
-    outline-offset: -1.5px;
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.45);
 }
 
 .shelf-action-bar {
@@ -397,20 +420,21 @@ scale.media-scrub:active slider {
 }
 
 .shelf-act-btn {
-    background: #161616;
-    color: rgba(255, 255, 255, 0.84);
-    border: none;
+    background: rgba(255, 255, 255, 0.065);
+    color: rgba(255, 255, 255, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 8px;
     padding: 2px 9px;
-    min-height: 22px;
+    min-height: 24px;
     font-size: 10.5px;
     font-weight: 600;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .shelf-act-btn:hover {
-    background: @penumbra_accent;
-    color: @penumbra_accent_fg;
+    background: @penumbra_ink;
+    border-color: transparent;
+    color: @penumbra_ink_dark;
 }
 
 .shelf-thumb {
@@ -418,7 +442,7 @@ scale.media-scrub:active slider {
 }
 
 .shelf-file-icon {
-    color: @penumbra_accent;
+    color: rgba(255, 255, 255, 0.78);
 }
 
 .shelf-card-name {
@@ -429,78 +453,162 @@ scale.media-scrub:active slider {
 .shelf-remove-btn {
     background: rgba(0, 0, 0, 0.78);
     color: rgba(255, 255, 255, 0.82);
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 50%;
     min-width: 18px;
     min-height: 18px;
     padding: 0;
-    margin: 3px;
+    margin: 4px;
     -gtk-icon-size: 10px;
 }
 
 .shelf-remove-btn:hover {
     background: #e5484d;
+    border-color: transparent;
     color: #ffffff;
 }
 
-/* Timer */
+/* Timer & Stopwatch */
 .ear-timer-icon {
-    color: #ffb86c;
+    color: @penumbra_amber;
     margin-left: 3px;
 }
 
 .ear-timer {
-    font-family: monospace;
     font-size: 11px;
     font-weight: 700;
-    color: #ffb86c;
+    color: @penumbra_amber;
 }
 
 .timer-hero {
-    background: #111111;
+    background: rgba(255, 255, 255, 0.036);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    border-radius: 15px;
+    padding: 12px 14px;
+}
+
+.timer-picker-hero {
+    background: rgba(255, 255, 255, 0.032);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    border-radius: 15px;
+    padding: 4px 0;
+}
+
+.wheel-band {
+    background: rgba(255, 255, 255, 0.068);
+    border: 1px solid rgba(255, 255, 255, 0.085);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    border-radius: 11px;
+}
+
+button.wheel-neighbor-btn {
+    background: transparent;
     border: none;
-    border-radius: 14px;
-    padding: 10px 12px 10px 12px;
+    box-shadow: none;
+    padding: 0 12px;
+    min-height: 20px;
+    border-radius: 7px;
+    transition: background-color 120ms ease;
+}
+
+button.wheel-neighbor-btn.far {
+    min-height: 16px;
+}
+
+button.wheel-neighbor-btn:hover {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.wheel-neighbor {
+    font-size: 16px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.28);
+    transition: color 120ms ease;
+}
+
+.wheel-neighbor.far {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.13);
+}
+
+button.wheel-neighbor-btn:hover .wheel-neighbor {
+    color: rgba(255, 255, 255, 0.60);
+}
+
+button.wheel-neighbor-btn:hover .wheel-neighbor.far {
+    color: rgba(255, 255, 255, 0.36);
+}
+
+.wheel-active {
+    font-size: 36px;
+    font-weight: 600;
+    color: #f8f8fb;
+    letter-spacing: -0.5px;
+}
+
+.wheel-unit {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.9px;
+    color: rgba(255, 255, 255, 0.34);
+}
+
+.wheel-colon {
+    font-size: 28px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.36);
+}
+
+button.timer-chip-btn {
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.66);
+    border: 1px solid rgba(255, 255, 255, 0.065);
+    border-radius: 9px;
+    padding: 2px 0;
+    min-height: 24px;
+    font-size: 11px;
+    font-weight: 600;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+button.timer-chip-btn:hover {
+    background: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+button.timer-chip-btn.active {
+    background: rgba(255, 184, 108, 0.15);
+    border-color: rgba(255, 184, 108, 0.34);
+    color: @penumbra_amber;
 }
 
 .timer-progress trough {
-    min-height: 3px;
+    min-height: 4px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.10);
     border: none;
 }
 
 .timer-progress progress {
-    min-height: 3px;
+    min-height: 4px;
     border-radius: 999px;
-    background: @penumbra_accent;
+    background: @penumbra_amber;
     border: none;
-}
-
-.timer-step-btn {
-    background: #1c1c1c;
-    color: rgba(255, 255, 255, 0.86);
-    border: none;
-    border-radius: 9px;
-    min-width: 40px;
-    min-height: 32px;
-    padding: 0 7px;
-    font-size: 11px;
-    font-weight: 600;
-    transition: background-color 140ms ease, color 140ms ease;
-}
-
-.timer-step-btn:hover {
-    background: #282828;
-    color: #ffffff;
 }
 
 .timer-readout {
-    font-family: monospace;
-    font-size: 38px;
-    font-weight: 800;
-    color: #ffffff;
-    letter-spacing: 1.5px;
+    font-size: 44px;
+    font-weight: 600;
+    color: #f6f6f9;
+    letter-spacing: -0.5px;
+}
+
+.timer-readout.stopwatch {
+    font-size: 50px;
 }
 
 .timer-readout.done {
@@ -508,74 +616,99 @@ scale.media-scrub:active slider {
 }
 
 .timer-laps-label {
-    font-family: monospace;
     font-size: 11px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.56);
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.54);
 }
 
 .timer-preset-btn {
-    background: #141414;
-    color: rgba(255, 255, 255, 0.8);
-    border: none;
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(255, 255, 255, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
     border-radius: 10px;
     padding: 4px 0;
-    min-height: 28px;
+    min-height: 30px;
     font-size: 11.5px;
     font-weight: 600;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .timer-preset-btn:hover {
-    background: #1f1f1f;
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.15);
     color: #ffffff;
 }
 
 .timer-start-btn {
-    background: @penumbra_accent;
-    color: @penumbra_accent_fg;
+    background: @penumbra_ink;
+    color: @penumbra_ink_dark;
     border: none;
     border-radius: 11px;
     padding: 4px 18px;
-    min-height: 32px;
+    min-height: 34px;
     font-size: 12.5px;
     font-weight: 700;
-    transition: background-color 140ms ease, opacity 140ms ease;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .timer-start-btn:hover {
-    background: alpha(@penumbra_accent, 0.86);
+    background: #ffffff;
+}
+
+.timer-start-btn.running {
+    background: rgba(255, 184, 108, 0.16);
+    color: @penumbra_amber;
+    border: 1px solid rgba(255, 184, 108, 0.32);
+    box-shadow: none;
+}
+
+.timer-start-btn.running:hover {
+    background: rgba(255, 184, 108, 0.24);
 }
 
 .timer-start-btn:disabled {
-    background: #1a1a1a;
-    color: rgba(255, 255, 255, 0.32);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.38);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: none;
     opacity: 1;
 }
 
 .timer-reset-btn {
-    background: #161616;
-    color: rgba(255, 255, 255, 0.82);
-    border: none;
+    background: rgba(255, 255, 255, 0.065);
+    color: rgba(255, 255, 255, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     border-radius: 11px;
-    min-width: 86px;
-    min-height: 32px;
+    min-width: 88px;
+    min-height: 34px;
     padding: 4px 14px;
     font-size: 12px;
     font-weight: 600;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .timer-reset-btn:hover {
-    background: #242424;
+    background: rgba(255, 255, 255, 0.13);
+    border-color: rgba(255, 255, 255, 0.16);
     color: #ffffff;
+}
+
+.timer-reset-btn:disabled {
+    background: rgba(255, 255, 255, 0.045);
+    color: rgba(255, 255, 255, 0.36);
+    border-color: rgba(255, 255, 255, 0.06);
+    box-shadow: none;
+    opacity: 1;
 }
 
 /* Camera */
 .camera-frame {
-    border-radius: 14px;
-    background: #0d0d0d;
-    border: none;
+    border-radius: 15px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .camera-error-icon {
@@ -590,7 +723,7 @@ scale.media-scrub:active slider {
 
 .placeholder-body {
     font-size: 11.5px;
-    color: rgba(255, 255, 255, 0.54);
+    color: rgba(255, 255, 255, 0.50);
 }
 
 /* Hardware HUD (Live Activity colors preserved) */
@@ -613,93 +746,120 @@ scale.media-scrub:active slider {
 .hud-label {
     font-size: 11px;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.86);
+    color: rgba(255, 255, 255, 0.88);
 }
 
 .hud-pct {
-    font-family: monospace;
-    font-size: 10px;
+    font-size: 10.5px;
     font-weight: 700;
-    color: rgba(255, 255, 255, 0.86);
+    color: rgba(255, 255, 255, 0.88);
 }
 
 /* Notes */
 .notes-frame {
-    background: #0d0d0d;
-    border: none;
-    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.036);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    border-radius: 14px;
 }
 
 .notes-view,
 .notes-view text {
     background: transparent;
-    color: #f4f4f6;
-    font-size: 12px;
-    caret-color: @penumbra_accent;
+    color: @penumbra_ink;
+    font-size: 12.5px;
+    caret-color: @penumbra_ink;
 }
 
-/* Clipboard */
+/* Clipboard (rows sit directly on #000000, zero nested box) */
 .clip-empty-card {
-    background: #0d0d0d;
-    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.028);
+    border: 1px solid rgba(255, 255, 255, 0.065);
+    border-radius: 15px;
     padding: 12px;
 }
 
 .clip-empty-icon {
-    color: rgba(255, 255, 255, 0.36);
+    color: rgba(255, 255, 255, 0.34);
 }
 
 .clip-empty-title {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.72);
+    color: rgba(255, 255, 255, 0.68);
+}
+
+.clip-scroller {
+    background: transparent;
+    border: none;
 }
 
 .clip-row {
-    background: #141414;
-    color: rgba(255, 255, 255, 0.86);
-    border: none;
-    border-radius: 10px;
-    padding: 6px 10px;
-    min-height: 28px;
-    font-size: 11.5px;
-    transition: background-color 140ms ease;
+    background: rgba(255, 255, 255, 0.048);
+    color: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    border-radius: 11px;
+    padding: 7px 11px;
+    min-height: 32px;
+    font-size: 12px;
+    transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .clip-row:hover {
-    background: #1f1f1f;
+    background: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.15);
     color: #ffffff;
+}
+
+.clip-row-copy {
+    color: rgba(255, 255, 255, 0.32);
+    transition: color 140ms ease;
+}
+
+.clip-row:hover .clip-row-copy {
+    color: rgba(255, 255, 255, 0.82);
 }
 
 /* Checklist */
 entry.todo-entry {
-    background: #0d0d0d;
-    color: #f4f4f6;
-    border: none;
-    border-radius: 10px;
-    padding: 4px 10px;
-    min-height: 28px;
+    background: rgba(255, 255, 255, 0.045);
+    color: @penumbra_ink;
+    border: 1px solid rgba(255, 255, 255, 0.085);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    border-radius: 11px;
+    padding: 5px 11px;
+    min-height: 32px;
     font-size: 12px;
-    box-shadow: none;
-    caret-color: @penumbra_accent;
-    transition: background-color 140ms ease;
+    caret-color: @penumbra_ink;
+    transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 entry.todo-entry:focus-within {
-    background: #161616;
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.22);
     outline: none;
 }
 
+.todo-add-btn {
+    min-width: 32px;
+    min-height: 32px;
+    -gtk-icon-size: 13px;
+}
+
 .todo-row {
-    background: #141414;
-    border-radius: 10px;
-    padding: 5px 8px;
-    min-height: 28px;
-    transition: background-color 140ms ease;
+    background: rgba(255, 255, 255, 0.048);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    border-radius: 11px;
+    padding: 6px 10px;
+    min-height: 32px;
+    transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .todo-row:hover {
-    background: #1f1f1f;
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.14);
 }
 
 checkbutton.todo-check {
@@ -713,8 +873,8 @@ checkbutton.todo-check > check {
     background: transparent;
     border: 1.5px solid rgba(255, 255, 255, 0.34);
     border-radius: 50%;
-    min-width: 15px;
-    min-height: 15px;
+    min-width: 16px;
+    min-height: 16px;
     padding: 0;
     margin: 0;
     box-shadow: none;
@@ -723,18 +883,18 @@ checkbutton.todo-check > check {
 }
 
 checkbutton.todo-check > check:hover {
-    border-color: rgba(255, 255, 255, 0.65);
+    border-color: rgba(255, 255, 255, 0.68);
 }
 
 checkbutton.todo-check > check:checked {
-    background: @penumbra_accent;
-    border-color: @penumbra_accent;
-    color: @penumbra_accent_fg;
+    background: @penumbra_green;
+    border-color: @penumbra_green;
+    color: @penumbra_ink_dark;
 }
 
 .todo-label {
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.88);
+    color: rgba(255, 255, 255, 0.90);
 }
 
 .todo-label.done {
@@ -744,11 +904,11 @@ checkbutton.todo-check > check:checked {
 
 .todo-del-btn {
     background: transparent;
-    color: rgba(255, 255, 255, 0.38);
+    color: rgba(255, 255, 255, 0.34);
     border: none;
     border-radius: 50%;
-    min-width: 20px;
-    min-height: 20px;
+    min-width: 22px;
+    min-height: 22px;
     padding: 0;
     -gtk-icon-size: 10px;
     transition: color 140ms ease, background-color 140ms ease;
@@ -759,25 +919,88 @@ checkbutton.todo-check > check:checked {
     color: #ff8080;
 }
 
-/* Color Picker */
+/* Color Picker (sits directly on #000000 canvas, zero nested box) */
+.color-card {
+    background: transparent;
+    border: none;
+    border-radius: 16px;
+    padding: 6px 2px 2px 2px;
+}
+
 .color-hex-title {
-    font-family: monospace;
-    font-size: 17px;
-    font-weight: 800;
+    font-size: 22px;
+    font-weight: 700;
     color: #ffffff;
-    letter-spacing: 0.6px;
+    letter-spacing: 0.4px;
+}
+
+.color-status {
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.48);
+}
+
+.color-pick-btn {
+    background: @penumbra_ink;
+    color: @penumbra_ink_dark;
+    border: none;
+    border-radius: 10px;
+    padding: 5px 14px;
+    min-height: 32px;
+    font-size: 12px;
+    font-weight: 700;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    transition: background-color 140ms ease;
+}
+
+.color-pick-btn:hover {
+    background: #ffffff;
+}
+
+button.color-chip-btn {
+    background: rgba(255, 255, 255, 0.048);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    border-radius: 11px;
+    padding: 7px 7px;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+button.color-chip-btn:hover {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+.color-chip-tag {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    color: rgba(255, 255, 255, 0.42);
+}
+
+.color-chip-val {
+    font-size: 10px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.90);
+}
+
+.color-section-lbl {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    color: rgba(255, 255, 255, 0.38);
 }
 
 button.color-recent-btn {
     background: transparent;
     border: none;
     padding: 0;
-    min-width: 20px;
-    min-height: 20px;
+    min-width: 22px;
+    min-height: 22px;
     border-radius: 50%;
 }
 
-/* Settings: minimalist switches, sliders, segmented controls, swatches, & top/bottom fades */
+/* Settings: machined cards, calm switches, crisp sliders, top/bottom fades */
 .scroll-fade-top {
     background: linear-gradient(to bottom, #000000, rgba(0, 0, 0, 0));
 }
@@ -788,55 +1011,53 @@ button.color-recent-btn {
 
 .settings-hint {
     font-size: 10.5px;
-    color: rgba(255, 255, 255, 0.44);
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.40);
 }
 
 .settings-label {
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.82);
+    color: rgba(255, 255, 255, 0.84);
 }
 
 .settings-card {
-    background: #0d0d0d;
-    border: none;
-    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.036);
+    border: 1px solid rgba(255, 255, 255, 0.072);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    border-radius: 14px;
     padding: 10px 12px;
 }
 
 .slider-val {
-    font-family: monospace;
-    font-size: 10.5px;
-    color: rgba(255, 255, 255, 0.52);
+    font-size: 11px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.56);
 }
 
-/* Restyle GtkSwitch completely (slimmer, removes default libadwaita cyan/teal) */
+/* Restyle GtkSwitch: compact Apple dark-mode toggle */
 window.penumbra-window switch {
-    background: #1c1c1c;
-    border: none;
+    background: rgba(255, 255, 255, 0.13);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 999px;
-    min-width: 34px;
+    min-width: 32px;
     min-height: 18px;
     padding: 2px;
-    transition: background-color 160ms ease;
+    transition: background-color 160ms ease, border-color 160ms ease;
 }
 
 window.penumbra-window switch:checked {
-    background: @penumbra_accent;
+    background: @penumbra_green;
+    border-color: transparent;
 }
 
 window.penumbra-window switch > slider {
-    background: #d4d4d8;
+    background: #ffffff;
     border: none;
     border-radius: 50%;
     min-width: 14px;
     min-height: 14px;
     margin: 0px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
-    transition: background-color 160ms ease;
-}
-
-window.penumbra-window switch:checked > slider {
-    background: @penumbra_accent_fg;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
 /* Restyle Settings GtkScale sliders: razor-sharp 4px trough + inline value */
@@ -849,7 +1070,7 @@ window.penumbra-window scale:not(.media-scrub) trough {
     min-height: 4px;
     padding: 0px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.13);
     border: none;
 }
 
@@ -857,48 +1078,52 @@ window.penumbra-window scale:not(.media-scrub) highlight {
     min-height: 4px;
     padding: 0px;
     border-radius: 999px;
-    background: @penumbra_accent;
+    background: rgba(255, 255, 255, 0.85);
     border: none;
 }
 
 window.penumbra-window scale:not(.media-scrub) slider {
-    min-width: 11px;
-    min-height: 11px;
+    min-width: 12px;
+    min-height: 12px;
     margin: 0px;
     padding: 0px;
     border-radius: 50%;
     border: none;
-    background: #f4f4f6;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
+/* Compact centered mode switcher & Settings segmented controls (calm elevated graphite active) */
 .seg-track {
-    background: #0d0d0d;
-    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.048);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    border-radius: 999px;
     padding: 3px;
 }
 
 button.seg-btn {
-    background: #161616;
-    color: rgba(255, 255, 255, 0.72);
-    border: none;
+    background: rgba(255, 255, 255, 0.045);
+    color: rgba(255, 255, 255, 0.66);
+    border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 9px;
-    padding: 3px 6px;
-    min-height: 24px;
+    padding: 4px 6px;
+    min-height: 26px;
     font-size: 11px;
     font-weight: 600;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 button.seg-btn.seg-track-btn {
     background: transparent;
-    border-radius: 8px;
-    min-height: 22px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 3px 16px;
+    min-height: 24px;
 }
 
 button.seg-btn:hover {
-    background: #222222;
-    color: #ffffff;
+    background: rgba(255, 255, 255, 0.095);
+    color: rgba(255, 255, 255, 0.92);
 }
 
 button.seg-btn.seg-track-btn:hover {
@@ -909,59 +1134,38 @@ button.seg-btn:checked,
 button.seg-btn:checked:hover,
 button.seg-btn.seg-track-btn:checked,
 button.seg-btn.seg-track-btn:checked:hover {
-    background: @penumbra_accent;
-    color: @penumbra_accent_fg;
+    background: rgba(255, 255, 255, 0.17);
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 4px rgba(0, 0, 0, 0.40);
+    color: #ffffff;
 }
-
-/* Compact 18px accent swatches with crisp offset ring on selected */
-button.accent-swatch {
-    min-width: 18px;
-    min-height: 18px;
-    padding: 0;
-    border-radius: 50%;
-    border: none;
-    box-shadow: none;
-    outline: 2px solid transparent;
-    outline-offset: 3px;
-    transition: outline-color 140ms ease;
-}
-
-button.accent-swatch:checked {
-    outline: 2px solid rgba(255, 255, 255, 0.92);
-    outline-offset: 3px;
-}
-
-button.accent-swatch.swatch-white  { background: #f4f4f6; }
-button.accent-swatch.swatch-blue   { background: #3b82f6; }
-button.accent-swatch.swatch-cyan   { background: #38bdf8; }
-button.accent-swatch.swatch-green  { background: #4ade80; }
-button.accent-swatch.swatch-amber  { background: #fbbf24; }
-button.accent-swatch.swatch-rose   { background: #fb7185; }
-button.accent-swatch.swatch-violet { background: #8b5cf6; }
 
 .slider-reset-btn {
-    background: #161616;
+    background: rgba(255, 255, 255, 0.065);
     color: rgba(255, 255, 255, 0.65);
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.075);
     border-radius: 50%;
     min-width: 22px;
     min-height: 22px;
     padding: 0;
     -gtk-icon-size: 11px;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .slider-reset-btn:hover {
-    background: #242424;
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.16);
     color: #ffffff;
 }
 
 .danger-btn {
-    background: rgba(229, 72, 77, 0.16);
-    color: #ff8080;
+    background: rgba(229, 72, 77, 0.15);
+    border-color: rgba(229, 72, 77, 0.24);
+    color: #ff8589;
 }
 
 .danger-btn:hover {
-    background: rgba(229, 72, 77, 0.32);
+    background: rgba(229, 72, 77, 0.30);
+    border-color: rgba(229, 72, 77, 0.42);
     color: #ffffff;
 }

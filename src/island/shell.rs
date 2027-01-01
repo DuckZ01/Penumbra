@@ -1,4 +1,4 @@
-use crate::config::{Config, ModuleId};
+use crate::config::{Config, EXPANDED_HEIGHT, EXPANDED_WIDTH, ModuleId};
 use crate::hardware::{FullscreenWatcher, HardwareProfile, NotchGeometry};
 use crate::ipc::{HudTrigger, IpcCommand, TabTarget};
 use crate::island::state::{IslandState, SmartContext};
@@ -89,10 +89,7 @@ impl SharedState {
                 };
                 ((nw + extra) as f64, nh as f64)
             }
-            IslandState::Expanded => (
-                self.config.notch_override.expanded_width.clamp(455, MAX_CANVAS_WIDTH - 20) as f64,
-                self.config.notch_override.expanded_height.clamp(215, MAX_CANVAS_HEIGHT - 20) as f64,
-            ),
+            IslandState::Expanded => (EXPANDED_WIDTH as f64, EXPANDED_HEIGHT as f64),
         }
     }
 }
@@ -190,23 +187,11 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     pill.set_overflow(gtk4::Overflow::Hidden);
     pill.set_size_request(initial_w, if initial_slide_zero { 12 } else { initial_h });
 
-    // Dynamic accent CSS provider (defines @penumbra_accent + @penumbra_accent_fg live).
-    let accent_provider = gtk4::CssProvider::new();
-    if let Some(display) = gtk4::gdk::Display::default() {
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &accent_provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-        );
-    }
-    let initial_accent = shared.borrow().config.accent_color.clone();
-    apply_accent_css(&accent_provider, &initial_accent);
-
     // Start background modules: MPRIS media, PipeWire audio waves, Shelf, Timer, Camera,
     // Notes scratchpad, Clipboard history, and Hardware HUD (volume/brightness).
     let media_backend = MediaBackend::start();
-    let audio_viz = AudioVisualizer::start(&initial_accent);
-    let media_views = Rc::new(MediaViews::build(media_backend.clone()));
+    let audio_viz = AudioVisualizer::start("#f2f2f6");
+    let media_views = Rc::new(MediaViews::build(media_backend.clone(), audio_viz.clone()));
     {
         let st = shared.borrow();
         let (_, th) = st.target_dimensions(IslandState::Expanded);
@@ -292,8 +277,12 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     settings_btn.set_size_request(24, 24);
     settings_btn.set_tooltip_text(Some("Settings"));
 
-    let menu_btn = gtk4::Button::with_label("Menu");
-    menu_btn.add_css_class("header-menu-btn");
+    let menu_btn = gtk4::Button::from_icon_name("view-grid-symbolic");
+    menu_btn.add_css_class("pill-icon-btn");
+    menu_btn.set_valign(gtk4::Align::Center);
+    menu_btn.set_halign(gtk4::Align::Center);
+    menu_btn.set_size_request(24, 24);
+    menu_btn.set_tooltip_text(Some("Apps"));
 
     header_actions.append(&pin_btn);
     header_actions.append(&settings_btn);
@@ -324,15 +313,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     expanded_box.add_css_class("expanded-content");
     expanded_box.set_halign(gtk4::Align::Center);
     expanded_box.set_vexpand(true);
-    expanded_box.set_size_request(
-        shared
-            .borrow()
-            .config
-            .notch_override
-            .expanded_width
-            .clamp(455, MAX_CANVAS_WIDTH - 20),
-        -1,
-    );
+    expanded_box.set_size_request(EXPANDED_WIDTH, -1);
 
     // Module stack.
     let stack = gtk4::Stack::new();
@@ -372,6 +353,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         &window,
         &stack,
         &title_label,
+        &settings_btn,
+        &menu_btn,
         &camera_views,
     );
     stack.add_named(&menu_page, Some("menu"));
@@ -382,11 +365,6 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         &window,
         &pill,
         &ambient_row,
-        &expanded_clip,
-        &expanded_box,
-        &accent_provider,
-        &audio_viz,
-        &media_views,
     );
     stack.add_named(&settings_page, Some("settings"));
 
@@ -441,6 +419,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let header_actions = header_actions.clone();
         let stack = stack.clone();
         let title_label = title_label.clone();
+        let settings_btn = settings_btn.clone();
+        let menu_btn = menu_btn.clone();
         let camera_views = camera_views.clone();
         let update_input_region = update_input_region.clone();
 
@@ -469,6 +449,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             if let Some(m) = open_mod {
                 stack.set_visible_child_name(m.as_stack_name());
                 title_label.set_text(m.label());
+                sync_header_active(&settings_btn, &menu_btn, m);
                 camera_views.set_active(m == ModuleId::Camera);
                 sync_keyboard_mode(&window, m);
             } else {
@@ -592,6 +573,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let window = window.clone();
         let stack = stack.clone();
         let title_label = title_label.clone();
+        let settings_btn_cb = settings_btn.clone();
+        let menu_btn_cb = menu_btn.clone();
         let camera_views = camera_views.clone();
         settings_btn.connect_clicked(move |_| {
             let next = {
@@ -606,17 +589,20 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             };
             stack.set_visible_child_name(next.as_stack_name());
             title_label.set_text(next.label());
+            sync_header_active(&settings_btn_cb, &menu_btn_cb, next);
             camera_views.set_active(next == ModuleId::Camera);
             sync_keyboard_mode(&window, next);
         });
     }
 
-    // Menu button toggles between current module and the Menu grid.
+    // Menu button toggles between current module and the Apps grid.
     {
         let shared = shared.clone();
         let window = window.clone();
         let stack = stack.clone();
         let title_label = title_label.clone();
+        let settings_btn_cb = settings_btn.clone();
+        let menu_btn_cb = menu_btn.clone();
         let camera_views = camera_views.clone();
         menu_btn.connect_clicked(move |_| {
             let next = {
@@ -631,6 +617,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             };
             stack.set_visible_child_name(next.as_stack_name());
             title_label.set_text(next.label());
+            sync_header_active(&settings_btn_cb, &menu_btn_cb, next);
             camera_views.set_active(next == ModuleId::Camera);
             sync_keyboard_mode(&window, next);
         });
@@ -787,6 +774,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let transition_enter = transition_to.clone();
         let stack_enter = stack.clone();
         let title_enter = title_label.clone();
+        let settings_enter = settings_btn.clone();
+        let menu_enter = menu_btn.clone();
 
         let shared_leave = shared.clone();
         shelf_views.attach_drop_target(
@@ -803,6 +792,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 };
                 stack_enter.set_visible_child_name(ModuleId::Shelf.as_stack_name());
                 title_enter.set_text(ModuleId::Shelf.label());
+                sync_header_active(&settings_enter, &menu_enter, ModuleId::Shelf);
                 if !already_expanded {
                     transition_enter(IslandState::Expanded);
                 }
@@ -844,6 +834,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let transition_done = transition_to.clone();
         let stack_done = stack.clone();
         let title_done = title_label.clone();
+        let settings_done = settings_btn.clone();
+        let menu_done = menu_btn.clone();
         let camera_done = camera_views.clone();
         let window_done = window.clone();
 
@@ -874,6 +866,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 shared_done.borrow_mut().active_module = ModuleId::ColorPicker;
                 stack_done.set_visible_child_name(ModuleId::ColorPicker.as_stack_name());
                 title_done.set_text(ModuleId::ColorPicker.label());
+                sync_header_active(&settings_done, &menu_done, ModuleId::ColorPicker);
                 camera_done.set_active(false);
                 sync_keyboard_mode(&window_done, ModuleId::ColorPicker);
             },
@@ -887,6 +880,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let stack = stack.clone();
         let title_label = title_label.clone();
         let pin_btn = pin_btn.clone();
+        let settings_btn = settings_btn.clone();
+        let menu_btn = menu_btn.clone();
         let camera_views = camera_views.clone();
         let timer_views = timer_views.clone();
         let hud_views = hud_views.clone();
@@ -987,6 +982,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     shared.borrow_mut().active_module = module;
                     stack.set_visible_child_name(module.as_stack_name());
                     title_label.set_text(module.label());
+                    sync_header_active(&settings_btn, &menu_btn, module);
                     camera_views.set_active(module == ModuleId::Camera);
                     sync_keyboard_mode(&window, module);
                     if let Some(is_sw) = sw_mode {
@@ -1076,8 +1072,21 @@ fn sync_keyboard_mode(window: &gtk4::ApplicationWindow, module: ModuleId) {
     }
 }
 
-fn set_clip_exact_size(clip: &gtk4::ScrolledWindow, w: i32, h: i32) {
-    clip.set_size_request(w.max(0), h.max(0));
+fn sync_header_active(
+    settings_btn: &gtk4::Button,
+    menu_btn: &gtk4::Button,
+    module: ModuleId,
+) {
+    if module == ModuleId::Settings {
+        settings_btn.add_css_class("active");
+    } else {
+        settings_btn.remove_css_class("active");
+    }
+    if module == ModuleId::Menu {
+        menu_btn.add_css_class("active");
+    } else {
+        menu_btn.remove_css_class("active");
+    }
 }
 
 fn build_menu_page(
@@ -1085,48 +1094,54 @@ fn build_menu_page(
     window: &gtk4::ApplicationWindow,
     stack: &gtk4::Stack,
     title_label: &gtk4::Label,
+    settings_btn: &gtk4::Button,
+    menu_btn: &gtk4::Button,
     camera_views: &CameraViews,
 ) -> gtk4::Box {
     let grid = gtk4::Grid::new();
-    grid.set_row_spacing(8);
-    grid.set_column_spacing(8);
+    grid.set_row_spacing(10);
+    grid.set_column_spacing(10);
     grid.set_column_homogeneous(true);
     grid.set_row_homogeneous(true);
     grid.set_halign(gtk4::Align::Fill);
     grid.set_valign(gtk4::Align::Fill);
     grid.set_hexpand(true);
     grid.set_vexpand(true);
+    grid.set_margin_top(4);
 
     let items = [
-        (ModuleId::Media, "audio-x-generic-symbolic", "Media", 0, 0),
-        (ModuleId::Shelf, "folder-documents-symbolic", "File Shelf", 1, 0),
-        (ModuleId::Timer, "preferences-system-time-symbolic", "Timer", 0, 1),
-        (ModuleId::Camera, "camera-web-symbolic", "Camera", 1, 1),
-        (ModuleId::Notes, "document-edit-symbolic", "Notes", 0, 2),
-        (ModuleId::Checklist, "object-select-symbolic", "Checklist", 1, 2),
-        (ModuleId::Clipboard, "edit-paste-symbolic", "Clipboard", 0, 3),
-        (ModuleId::ColorPicker, "color-select-symbolic", "Color Picker", 1, 3),
+        (ModuleId::Media, "audio-x-generic-symbolic", "Media", "tile-media"),
+        (ModuleId::Shelf, "folder-documents-symbolic", "Shelf", "tile-shelf"),
+        (ModuleId::Timer, "preferences-system-time-symbolic", "Timer", "tile-timer"),
+        (ModuleId::Camera, "camera-web-symbolic", "Camera", "tile-camera"),
+        (ModuleId::Notes, "document-edit-symbolic", "Notes", "tile-notes"),
+        (ModuleId::Checklist, "object-select-symbolic", "Checklist", "tile-checklist"),
+        (ModuleId::Clipboard, "edit-paste-symbolic", "Clipboard", "tile-clipboard"),
+        (ModuleId::ColorPicker, "color-select-symbolic", "Color", "tile-colorpicker"),
     ];
 
-    for (module, icon_name, label_text, col, row) in items {
+    for (idx, (module, icon_name, label_text, tone_class)) in items.into_iter().enumerate() {
+        let col = (idx % 4) as i32;
+        let row = (idx / 4) as i32;
+
         let btn = gtk4::Button::new();
         btn.add_css_class("menu-tile");
         btn.set_hexpand(true);
         btn.set_vexpand(true);
 
-        let content = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-        content.set_halign(gtk4::Align::Start);
+        let content = gtk4::Box::new(gtk4::Orientation::Vertical, 9);
+        content.set_halign(gtk4::Align::Center);
         content.set_valign(gtk4::Align::Center);
 
         let icon_badge = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         icon_badge.add_css_class("menu-tile-badge");
+        icon_badge.add_css_class(tone_class);
         icon_badge.set_halign(gtk4::Align::Center);
         icon_badge.set_valign(gtk4::Align::Center);
-        icon_badge.set_size_request(26, 26);
+        icon_badge.set_size_request(38, 38);
 
         let icon = gtk4::Image::from_icon_name(icon_name);
-        icon.add_css_class("menu-tile-icon");
-        icon.set_pixel_size(14);
+        icon.set_pixel_size(18);
         icon.set_hexpand(true);
         icon.set_halign(gtk4::Align::Center);
         icon.set_valign(gtk4::Align::Center);
@@ -1134,7 +1149,7 @@ fn build_menu_page(
 
         let lbl = gtk4::Label::new(Some(label_text));
         lbl.add_css_class("menu-tile-label");
-        lbl.set_halign(gtk4::Align::Start);
+        lbl.set_halign(gtk4::Align::Center);
 
         content.append(&icon_badge);
         content.append(&lbl);
@@ -1144,11 +1159,14 @@ fn build_menu_page(
         let window = window.clone();
         let stack = stack.clone();
         let title_label = title_label.clone();
+        let settings_btn = settings_btn.clone();
+        let menu_btn = menu_btn.clone();
         let camera_views = camera_views.clone();
         btn.connect_clicked(move |_| {
             shared.borrow_mut().active_module = module;
             stack.set_visible_child_name(module.as_stack_name());
             title_label.set_text(module.label());
+            sync_header_active(&settings_btn, &menu_btn, module);
             camera_views.set_active(module == ModuleId::Camera);
             sync_keyboard_mode(&window, module);
         });
@@ -1164,59 +1182,17 @@ fn build_menu_page(
     wrapper
 }
 
-const ACCENT_PRESETS: [(&str, &str); 7] = [
-    ("White", "#f4f4f6"),
-    ("Blue", "#3b82f6"),
-    ("Cyan", "#38bdf8"),
-    ("Green", "#4ade80"),
-    ("Amber", "#fbbf24"),
-    ("Rose", "#fb7185"),
-    ("Violet", "#8b5cf6"),
-];
-
-fn apply_accent_css(provider: &gtk4::CssProvider, hex: &str) {
-    let fg = if is_light_hex(hex) {
-        "#0b0b0e"
-    } else {
-        "#ffffff"
-    };
-    let css = format!(
-        "@define-color penumbra_accent {hex};\n@define-color penumbra_accent_fg {fg};\n"
-    );
-    provider.load_from_string(&css);
-}
-
-fn is_light_hex(hex: &str) -> bool {
-    let h = hex.trim().trim_start_matches('#');
-    if h.len() == 6
-        && let (Ok(r), Ok(g), Ok(b)) = (
-            u8::from_str_radix(&h[0..2], 16),
-            u8::from_str_radix(&h[2..4], 16),
-            u8::from_str_radix(&h[4..6], 16),
-        )
-    {
-        let lum = 0.299 * (r as f64) + 0.587 * (g as f64) + 0.114 * (b as f64);
-        return lum > 160.0;
-    }
-    true
-}
-
 fn build_settings_page(
     app: &adw::Application,
     shared: &Rc<RefCell<SharedState>>,
     window: &gtk4::ApplicationWindow,
     pill: &gtk4::Box,
     ambient_row: &gtk4::Box,
-    expanded_clip: &gtk4::ScrolledWindow,
-    expanded_box: &gtk4::Box,
-    accent_provider: &gtk4::CssProvider,
-    audio_viz: &AudioVisualizer,
-    media_views: &Rc<MediaViews>,
 ) -> gtk4::Box {
     let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
     vbox.set_margin_top(6);
-    vbox.set_margin_start(2);
-    vbox.set_margin_end(8);
+    vbox.set_margin_start(0);
+    vbox.set_margin_end(2);
     vbox.set_margin_bottom(24);
 
     let (
@@ -1228,14 +1204,12 @@ fn build_settings_page(
         override_enabled,
         cur_w,
         cur_h,
-        exp_w,
-        exp_h,
     ) = {
         let st = shared.borrow();
         let (w, h, _) = st.base_notch();
         (
             format!(
-                "Detected: {} ({}×{} logical)",
+                "{} · {}×{} logical",
                 st.profile.model_name, st.detected_geom.width, st.detected_geom.height
             ),
             st.config.default_module,
@@ -1245,8 +1219,6 @@ fn build_settings_page(
             st.config.notch_override.enabled,
             w,
             h,
-            st.config.notch_override.expanded_width,
-            st.config.notch_override.expanded_height,
         )
     };
 
@@ -1256,10 +1228,9 @@ fn build_settings_page(
     hw_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     vbox.append(&hw_label);
 
-    // --- Section 1: Appearance & Default View ---
+    // --- Section 1: Default View ---
     let card_general = settings_card();
 
-    // Inline segmented default-view picker (2x3 grid covering all 6 modules).
     let seg_grid = gtk4::Grid::new();
     seg_grid.set_row_spacing(5);
     seg_grid.set_column_spacing(5);
@@ -1312,53 +1283,6 @@ fn build_settings_page(
     default_row.append(&default_lbl);
     default_row.append(&seg_grid);
     card_general.append(&default_row);
-
-    // Accent color swatches (applies live to UI accents + music waves/icon).
-    let cur_accent = shared.borrow().config.accent_color.clone();
-    let swatch_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
-    swatch_row.set_valign(gtk4::Align::Center);
-    swatch_row.set_margin_start(4);
-    swatch_row.set_margin_top(4);
-    swatch_row.set_margin_bottom(4);
-    let mut swatch_first: Option<gtk4::ToggleButton> = None;
-    let mut swatch_buttons: Vec<(&'static str, gtk4::ToggleButton)> = Vec::new();
-    for (name, hex) in ACCENT_PRESETS {
-        let btn = gtk4::ToggleButton::new();
-        btn.add_css_class("accent-swatch");
-        btn.add_css_class(&format!("swatch-{}", name.to_lowercase()));
-        btn.set_tooltip_text(Some(name));
-        btn.set_valign(gtk4::Align::Center);
-        btn.set_halign(gtk4::Align::Center);
-        btn.set_size_request(18, 18);
-
-        if let Some(ref first) = swatch_first {
-            btn.set_group(Some(first));
-        } else {
-            swatch_first = Some(btn.clone());
-        }
-        if cur_accent.eq_ignore_ascii_case(hex) {
-            btn.set_active(true);
-        }
-
-        let shared = shared.clone();
-        let accent_provider = accent_provider.clone();
-        let audio_viz = audio_viz.clone();
-        btn.connect_toggled(move |tb| {
-            if tb.is_active() {
-                {
-                    let mut st = shared.borrow_mut();
-                    st.config.accent_color = hex.to_string();
-                    let _ = st.config.save();
-                }
-                apply_accent_css(&accent_provider, hex);
-                audio_viz.set_color(hex);
-            }
-        });
-
-        swatch_row.append(&btn);
-        swatch_buttons.push((hex, btn));
-    }
-    card_general.append(&labeled_row("Accent color", &swatch_row));
     vbox.append(&card_general);
 
     // --- Section 2: Behavior Toggles ---
@@ -1432,8 +1356,8 @@ fn build_settings_page(
     card_toggles.append(&switch_row("Hide when idle", &hide_idle_sw));
     vbox.append(&card_toggles);
 
-    // --- Section 3: Sizing & Timing Sliders (compact inline value + reset) ---
-    let card_sizing = settings_card();
+    // --- Section 3: Timing & Custom Notch Alignment ---
+    let card_notch = settings_card();
     let defaults = Config::default();
 
     let close_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 100.0, 900.0, 20.0);
@@ -1447,81 +1371,12 @@ fn build_settings_page(
             let _ = st.config.save();
         });
     }
-    card_sizing.append(&slider_row_with_reset(
+    card_notch.append(&slider_row_with_reset(
         "Close delay",
         &close_scale,
         defaults.hover_close_delay_ms as f64,
         "ms",
     ));
-
-    let exp_w_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 455.0, 520.0, 5.0);
-    exp_w_scale.set_value(exp_w as f64);
-    exp_w_scale.set_draw_value(false);
-    {
-        let shared = shared.clone();
-        let pill = pill.clone();
-        let expanded_clip = expanded_clip.clone();
-        let expanded_box = expanded_box.clone();
-        exp_w_scale.connect_value_changed(move |sc| {
-            let w = sc.value().round() as i32;
-            let mut st = shared.borrow_mut();
-            st.config.notch_override.expanded_width = w;
-            let _ = st.config.save();
-            let h = st.current_height.round() as i32;
-            let nh = st.base_notch().1;
-            let ch = (h - nh).max(100);
-            expanded_box.set_size_request(w, ch);
-            if st.island_state == IslandState::Expanded {
-                st.current_width = w as f64;
-                st.target_width = w as f64;
-                set_clip_exact_size(&expanded_clip, w, (h - nh).max(0));
-                pill.set_size_request(w, h);
-            }
-        });
-    }
-    card_sizing.append(&slider_row_with_reset(
-        "Open width",
-        &exp_w_scale,
-        defaults.notch_override.expanded_width as f64,
-        "px",
-    ));
-
-    let exp_h_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 215.0, 300.0, 5.0);
-    exp_h_scale.set_value(exp_h as f64);
-    exp_h_scale.set_draw_value(false);
-    {
-        let shared = shared.clone();
-        let pill = pill.clone();
-        let expanded_clip = expanded_clip.clone();
-        let expanded_box = expanded_box.clone();
-        let media_views = media_views.clone();
-        exp_h_scale.connect_value_changed(move |sc| {
-            let h = sc.value().round() as i32;
-            let mut st = shared.borrow_mut();
-            st.config.notch_override.expanded_height = h;
-            let _ = st.config.save();
-            let nh = st.base_notch().1;
-            let ch = (h - nh).max(0);
-            let w = st.current_width.round() as i32;
-            expanded_box.set_size_request(w, ch.max(100));
-            media_views.update_for_content_height(ch);
-            if st.island_state == IslandState::Expanded {
-                st.current_height = h as f64;
-                set_clip_exact_size(&expanded_clip, w, ch);
-                pill.set_size_request(w, h);
-            }
-        });
-    }
-    card_sizing.append(&slider_row_with_reset(
-        "Open height",
-        &exp_h_scale,
-        defaults.notch_override.expanded_height as f64,
-        "px",
-    ));
-    vbox.append(&card_sizing);
-
-    // --- Section 4: Custom Notch Override ---
-    let card_notch = settings_card();
 
     let toggle = gtk4::Switch::new();
     toggle.set_active(override_enabled);
@@ -1625,11 +1480,7 @@ fn build_settings_page(
         let live_sw = live_sw.clone();
         let hud_sw = hud_sw.clone();
         let hide_idle_sw = hide_idle_sw.clone();
-        let accent_provider = accent_provider.clone();
-        let audio_viz = audio_viz.clone();
         let close_scale = close_scale.clone();
-        let exp_w_scale = exp_w_scale.clone();
-        let exp_h_scale = exp_h_scale.clone();
         let toggle = toggle.clone();
         let width_scale = width_scale.clone();
         let height_scale = height_scale.clone();
@@ -1646,20 +1497,11 @@ fn build_settings_page(
                     tb.set_active(true);
                 }
             }
-            for (hex, tb) in &swatch_buttons {
-                if hex.eq_ignore_ascii_case(&defs.accent_color) {
-                    tb.set_active(true);
-                }
-            }
-            apply_accent_css(&accent_provider, &defs.accent_color);
-            audio_viz.set_color(&defs.accent_color);
             smart_sw.set_active(defs.smart_overrides);
             live_sw.set_active(defs.ambient_ears_enabled);
             hud_sw.set_active(defs.hud_enabled);
             hide_idle_sw.set_active(defs.hide_when_idle);
             close_scale.set_value(defs.hover_close_delay_ms as f64);
-            exp_w_scale.set_value(defs.notch_override.expanded_width as f64);
-            exp_h_scale.set_value(defs.notch_override.expanded_height as f64);
             toggle.set_active(false);
             width_scale.set_value(dw);
             height_scale.set_value(dh);

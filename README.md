@@ -11,15 +11,15 @@ On notched MacBooks, Penumbra hugs the physical notch cutout seamlessly. On non-
 
 ## Features
 
-- **Hardware-Aware Notch Fit** — Auto-detects Apple Silicon MacBooks (13"/15" Air, 14"/16" Pro) and monitor scale, with manual overrides in Settings.
-- **Live Activities** — Compact side extensions for media playback (album art + unbuffered 94Hz PipeWire audio bars with vsync interpolation), running timers/stopwatches, and volume/brightness HUD (label, crossfading icons, smooth bar, and percentage). Automatically suppressed in fullscreen (`niri`, `hyprland`, `sway`).
-- **Media Player & Synced Lyrics** — MPRIS D-Bus controls with multi-player switcher, local & remote album art, hover-reveal scrub bar, 2%-step system volume bar, two-finger horizontal trackpad swipe to skip tracks, and an Apple Music-style scrolling Lyrics reel (`lrclib.net`) with click-to-seek.
+- **Hardware-Aware Notch Fit** — Auto-detects Apple Silicon MacBooks (13"/15" Air, 14"/16" Pro) and monitor scale, with manual notch alignment overrides in Settings.
+- **Live Activities** — Compact side extensions for media playback (album art + unbuffered 94Hz PipeWire audio bars dynamically tinted from the album cover), running timers/stopwatches, and volume/brightness HUD (label, crossfading icons, smooth bar, and percentage). Media & timer activities auto-suppress in fullscreen (`niri`, `hyprland`, `sway`) while keeping the hardware HUD active.
+- **Media Player & Synced Lyrics** — MPRIS D-Bus controls with multi-player switcher, automatic hi-res studio artwork upgrades (Deezer / iTunes / CDN upsizing), subtle album-art ambient glow, hover-reveal scrub bar, 2%-step system volume bar, two-finger horizontal trackpad swipe to skip tracks, and an Apple Music-style scrolling Lyrics reel (`lrclib.net`) with click-to-seek.
 - **File Shelf** — Drag local files, browser images, or text up to the notch (or hit **Paste** from clipboard) to park them and drag them back out into any app, with inline quick actions (Copy Path, Zip via `bsdtar`, and PNG/JPG/WebP conversion via `ffmpeg`).
-- **Timer & Stopwatch** — Countdown timer (`-10m`/`-1m`/`+1m`/`+10m`, two-finger horizontal scroll for seconds, quick presets, PipeWire chime + `notify-send` alert) + Stopwatch mode with tenths readout and splits, both wired to Live Activities.
+- **Timer & Stopwatch** — 60fps cylindrical freespin `MIN` (`00..=60`) and `SEC` (`00..=59`) drum wheels with trackpad/drag inertia, smooth snap-to-stop settling, focused active countdown view (`Pause`, `+1m`, `Reset`, PipeWire chime + `notify-send` alert), plus Stopwatch mode with tenths readout and splits.
 - **Camera Preview** — Privacy-gated mirrored webcam feed (`apple-isp` auto-detected) that only runs while the Camera tab is open.
-- **Notes, Checklist & Clipboard** — Auto-saved scratchpad, persistent daily task checklist, and event-driven Wayland clipboard history (`wl-paste --watch`).
-- **Color Picker** — Screen eyedropper (`niri`, `hyprpicker`, or XDG Desktop Portal) with live swatch, one-click `HEX` / `RGB` / `HSL` copy, and persisted recent palette.
-- **Pin & Customization** — Top-bar pin button to keep the island open, dynamic accent color swatches, configurable default view, smart priority overrides, and per-slider resets.
+- **Notes, Checklist & Clipboard** — Auto-saved scratchpad with live word/character count, persistent daily task checklist, and event-driven Wayland clipboard history (`wl-paste --watch`).
+- **Color Picker** — Screen eyedropper (`niri`, `hyprpicker`, or XDG Desktop Portal) with live glowing swatch, WCAG black contrast ratio, one-click `HEX` / `RGB` / `HSL` value chips, and persisted recent palette.
+- **Quick Switcher & Pin** — 4×2 Control-Center apps grid, top-bar pin toggle to lock the island open, configurable default view, and smart priority overrides.
 
 ## Compositors
 

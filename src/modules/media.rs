@@ -1,3 +1,4 @@
+use crate::modules::audio::AudioVisualizer;
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -326,16 +327,289 @@ fn load_art_bytes(url: &str) -> Option<Vec<u8>> {
         return fs::read(decoded).ok();
     }
     if url.starts_with("http://") || url.starts_with("https://") {
-        let resp = ureq::get(url)
-            .config()
-            .timeout_global(Some(Duration::from_secs(4)))
-            .build()
-            .call()
-            .ok()?;
-        let bytes = resp.into_body().read_to_vec().ok()?;
-        return Some(bytes);
+        let upgraded = upgrade_art_url(url);
+        if upgraded != url
+            && let Some(bytes) = fetch_url_bytes(&upgraded)
+        {
+            return Some(bytes);
+        }
+        return fetch_url_bytes(url);
     }
     None
+}
+
+fn fetch_url_bytes(url: &str) -> Option<Vec<u8>> {
+    let resp = ureq::get(url)
+        .header("User-Agent", "Penumbra/0.1 (Wayland Dynamic Island)")
+        .config()
+        .timeout_global(Some(Duration::from_secs(4)))
+        .build()
+        .call()
+        .ok()?;
+    let bytes = resp.into_body().read_to_vec().ok()?;
+    if bytes.is_empty() { None } else { Some(bytes) }
+}
+
+/// Rewrites known small CDN thumbnail URLs (Apple Music, Spotify, YouTube Music) to hi-res variants.
+fn upgrade_art_url(url: &str) -> String {
+    // Spotify small album art (300px) -> full 640px
+    if url.contains("i.scdn.co/image/ab67616d00001e02") {
+        return url.replace("ab67616d00001e02", "ab67616d0000b273");
+    }
+    // Apple Music / iTunes CDN (`.../100x100bb.jpg`, `.../200x200bb.webp`, etc.) -> 600x600
+    if url.contains("mzstatic.com/") {
+        for small in [
+            "60x60bb", "100x100bb", "120x120bb", "150x150bb", "170x170bb", "200x200bb",
+            "250x250bb", "300x300bb", "100x100cc", "200x200cc",
+        ] {
+            if url.contains(small) {
+                return url.replace(small, "600x600bb");
+            }
+        }
+    }
+    // Google / YouTube Music thumbnails (`=w120-h120-...` or `=s120-...`) -> 600x600
+    if url.contains("googleusercontent.com/")
+        && let Some(eq_idx) = url.rfind('=')
+    {
+        let suffix = &url[eq_idx + 1..];
+        if suffix.starts_with('w') || suffix.starts_with('s') {
+            return format!("{}=w600-h600-l90-rj", &url[..eq_idx]);
+        }
+    }
+    url.to_string()
+}
+
+/// Fetches crisp hi-res album art (500-1000px) when MPRIS only gave a blurry thumbnail
+/// (e.g. Chromium's 150x150 PNG). Tries Deezer's structured `artist:"..." track:"..."` API first
+/// (highest accuracy for exact studio covers), then falls back to iTunes Search API.
+fn fetch_hires_art(title: &str, artist: &str) -> Option<Vec<u8>> {
+    let clean_title = clean_search_term(title);
+    let clean_artist = clean_search_term(artist);
+    if clean_title.len() < 2 || clean_artist.len() < 2 {
+        return None;
+    }
+    if let Some(bytes) = fetch_hires_art_deezer(&clean_title, &clean_artist) {
+        return Some(bytes);
+    }
+    fetch_hires_art_itunes(&clean_title, &clean_artist)
+}
+
+fn fetch_hires_art_deezer(clean_title: &str, clean_artist: &str) -> Option<Vec<u8>> {
+    // Take primary artist before `&`, `,`, or `feat.` so collab tracks still match cleanly.
+    let primary_artist = clean_artist
+        .split(['&', ','])
+        .next()
+        .unwrap_or(clean_artist)
+        .trim();
+    if primary_artist.len() < 2 {
+        return None;
+    }
+    let query = format!("artist:\"{primary_artist}\" track:\"{clean_title}\"");
+    let url = format!(
+        "https://api.deezer.com/search?q={}&limit=6",
+        url_encode(&query)
+    );
+    let resp = ureq::get(&url)
+        .header("User-Agent", "Penumbra/0.1 (Wayland Dynamic Island)")
+        .config()
+        .timeout_global(Some(Duration::from_secs(4)))
+        .build()
+        .call()
+        .ok()?;
+    let body = resp.into_body().read_to_string().ok()?;
+    let cover_url = match_deezer_artwork(&body, clean_title, primary_artist)?;
+    fetch_url_bytes(&cover_url)
+}
+
+fn match_deezer_artwork(json: &str, title: &str, primary_artist: &str) -> Option<String> {
+    let want_title = normalize_match(title);
+    let want_artist = normalize_match(primary_artist);
+    if want_title.is_empty() || want_artist.is_empty() {
+        return None;
+    }
+
+    let mut rest = json;
+    let mut best_url: Option<String> = None;
+    let mut best_score = 0u32;
+
+    while let Some(pos) = rest.find("\"cover_xl\"") {
+        // Walk back to the start of the enclosing track item (`"readable":` marks each Deezer result).
+        let item_start = rest[..pos].rfind("\"readable\":").unwrap_or(0);
+        let after = &rest[pos + 10..];
+        let item_end = after.find('}').map(|i| pos + 10 + i + 1).unwrap_or(rest.len());
+        let chunk = &rest[item_start..item_end];
+        rest = &rest[item_end.min(rest.len())..];
+
+        let Some(cover_url) = extract_json_string(chunk, "cover_xl")
+            .or_else(|| extract_json_string(chunk, "cover_big"))
+        else {
+            continue;
+        };
+        let raw_title = extract_json_string(chunk, "title_short")
+            .or_else(|| extract_json_string(chunk, "title"))
+            .unwrap_or_default();
+        let track_norm = normalize_match(&clean_search_term(&raw_title));
+        let artist_norm = normalize_match(&extract_json_string(chunk, "name").unwrap_or_default());
+
+        let title_match = !track_norm.is_empty()
+            && (track_norm == want_title
+                || track_norm.contains(&want_title)
+                || want_title.contains(&track_norm));
+        let artist_match = !artist_norm.is_empty()
+            && (artist_norm.contains(&want_artist) || want_artist.contains(&artist_norm));
+
+        if title_match && artist_match {
+            let mut score: u32 = 12;
+            if track_norm == want_title {
+                score += 6;
+            }
+            if normalize_match(&raw_title) == want_title {
+                score += 6;
+            }
+            let raw_lc = raw_title.to_lowercase();
+            let title_lc = title.to_lowercase();
+            for variant in ["instrumental", "acapella", "a cappella", "karaoke", "live", "remix"] {
+                if raw_lc.contains(variant) && !title_lc.contains(variant) {
+                    score = score.saturating_sub(8);
+                }
+            }
+            if score > best_score {
+                best_score = score;
+                best_url = Some(cover_url);
+            }
+        }
+    }
+
+    best_url
+}
+
+fn fetch_hires_art_itunes(clean_title: &str, clean_artist: &str) -> Option<Vec<u8>> {
+    let query = format!("{clean_artist} {clean_title}");
+    let url = format!(
+        "https://itunes.apple.com/search?term={}&entity=song&limit=6",
+        url_encode(&query)
+    );
+    let resp = ureq::get(&url)
+        .header("User-Agent", "Penumbra/0.1 (Wayland Dynamic Island)")
+        .config()
+        .timeout_global(Some(Duration::from_secs(4)))
+        .build()
+        .call()
+        .ok()?;
+    let body = resp.into_body().read_to_string().ok()?;
+    let art_url = match_itunes_artwork(&body, clean_title, clean_artist)?;
+    let hires_url = art_url
+        .replace("100x100bb", "600x600bb")
+        .replace("100x100cc", "600x600bb");
+    fetch_url_bytes(&hires_url)
+}
+
+fn clean_search_term(s: &str) -> String {
+    // Strip bracketed suffixes like "(Official Video)", "[feat. ...]", etc.
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0u32;
+    for ch in s.chars() {
+        match ch {
+            '(' | '[' => depth = depth.saturating_add(1),
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn normalize_match(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn match_itunes_artwork(json: &str, title: &str, artist: &str) -> Option<String> {
+    let want_title = normalize_match(title);
+    let want_artist = normalize_match(artist);
+    let artist_words: Vec<&str> = want_artist
+        .split_whitespace()
+        .filter(|w| w.len() >= 2 && *w != "and" && *w != "feat" && *w != "ft")
+        .collect();
+    if want_title.is_empty() || artist_words.is_empty() {
+        return None;
+    }
+
+    // Split top-level objects inside `"results":[ ... ]` by scanning for `"wrapperType"` entries.
+    let mut rest = json;
+    let mut best_url: Option<String> = None;
+    let mut best_score = 0u32;
+
+    while let Some(pos) = rest.find("\"artworkUrl100\"") {
+        let obj_start = rest[..pos].rfind('{').unwrap_or(0);
+        let after = &rest[pos + 15..];
+        let obj_end = after.find('}').map(|i| pos + 15 + i + 1).unwrap_or(rest.len());
+        let chunk = &rest[obj_start..obj_end];
+        rest = &rest[obj_end.min(rest.len())..];
+
+        let Some(art_url) = extract_json_string(chunk, "artworkUrl100") else {
+            continue;
+        };
+        let raw_track = extract_json_string(chunk, "trackName").unwrap_or_default();
+        let raw_collection = extract_json_string(chunk, "collectionName").unwrap_or_default();
+        let track_name = normalize_match(&clean_search_term(&raw_track));
+        let artist_name = normalize_match(&extract_json_string(chunk, "artistName").unwrap_or_default());
+
+        let title_match = !track_name.is_empty()
+            && (track_name == want_title
+                || track_name.contains(&want_title)
+                || want_title.contains(&track_name));
+        let artist_hits = artist_words
+            .iter()
+            .filter(|w| artist_name.contains(*w))
+            .count() as u32;
+
+        if title_match && artist_hits > 0 {
+            let mut score: u32 = 10 + artist_hits * 2;
+            if track_name == want_title {
+                score += 6;
+            }
+            if normalize_match(&raw_track) == want_title {
+                score += 6;
+            }
+            // Prefer original studio release over instrumental/acapella/karaoke/live/remix variants
+            // unless the playing title explicitly asks for that variant.
+            let raw_meta_lc = format!("{} {}", raw_track.to_lowercase(), raw_collection.to_lowercase());
+            let title_lc = title.to_lowercase();
+            for variant in [
+                "instrumental",
+                "a cappella",
+                "acapella",
+                "karaoke",
+                "live",
+                "remix",
+                "sped up",
+                "slowed",
+                "8-bit",
+                "tribute",
+            ] {
+                if raw_meta_lc.contains(variant) && !title_lc.contains(variant) {
+                    score = score.saturating_sub(8);
+                }
+            }
+            if score > best_score {
+                best_score = score;
+                best_url = Some(art_url);
+            }
+        }
+    }
+
+    best_url
 }
 
 fn percent_decode(input: &str) -> String {
@@ -520,6 +794,9 @@ pub struct MediaViews {
     pub ear_art: gtk4::Picture,
     pub ear_fallback: gtk4::Image,
     backend: MediaBackend,
+    audio_viz: AudioVisualizer,
+    card: gtk4::Box,
+    tint_provider: gtk4::CssProvider,
     art_frame: gtk4::Overlay,
     art_picture: gtk4::Picture,
     art_fallback: gtk4::Image,
@@ -546,6 +823,8 @@ pub struct MediaViews {
     vol_scale: gtk4::Scale,
     vol_pct_label: gtk4::Label,
     last_art_url: RefCell<String>,
+    last_hires_key: RefCell<String>,
+    hires_art_slot: Arc<Mutex<Option<(String, Vec<u8>)>>>,
     last_lyrics_key: RefCell<String>,
     lyrics_state: Arc<Mutex<LyricsData>>,
     updating_scale: Rc<Cell<bool>>,
@@ -553,16 +832,24 @@ pub struct MediaViews {
 }
 
 impl MediaViews {
-    pub fn build(backend: MediaBackend) -> Self {
+    pub fn build(backend: MediaBackend, audio_viz: AudioVisualizer) -> Self {
+        let tint_provider = gtk4::CssProvider::new();
+        if let Some(display) = gdk::Display::default() {
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &tint_provider,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+
         let page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         page.set_vexpand(true);
         page.set_hexpand(true);
         page.set_valign(gtk4::Align::Fill);
         page.set_halign(gtk4::Align::Fill);
 
-        // Side-by-side Now Playing card: full-height square album art on the left,
-        // Title/Artist -> Scrub bar -> Centered Controls -> Volume bar stacked on the right.
-        let card = gtk4::Box::new(gtk4::Orientation::Horizontal, 14);
+        // Side-by-side Now Playing layout directly on the pitch-black island canvas.
+        let card = gtk4::Box::new(gtk4::Orientation::Horizontal, 16);
         card.add_css_class("media-card");
         card.set_vexpand(true);
         card.set_hexpand(true);
@@ -606,7 +893,7 @@ impl MediaViews {
         title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title_label.set_max_width_chars(22);
 
-        let artist_label = gtk4::Label::new(Some("Play music or a video to control it here"));
+        let artist_label = gtk4::Label::new(Some("No active media"));
         artist_label.add_css_class("media-artist");
         artist_label.set_halign(gtk4::Align::Start);
         artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -674,20 +961,24 @@ impl MediaViews {
 
         let pos_label = gtk4::Label::new(Some("0:00"));
         pos_label.add_css_class("media-time");
+        apply_tabular_nums(&pos_label);
 
         let scrub_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 1.0, 1.0);
         scrub_scale.add_css_class("media-scrub");
         scrub_scale.set_draw_value(false);
         scrub_scale.set_hexpand(true);
+        scrub_scale.set_value(0.0);
+        scrub_scale.set_sensitive(false);
 
         let len_label = gtk4::Label::new(Some("0:00"));
         len_label.add_css_class("media-time");
+        apply_tabular_nums(&len_label);
 
         scrub_row.append(&pos_label);
         scrub_row.append(&scrub_scale);
         scrub_row.append(&len_label);
 
-        // Volume row: clickable mute button + sleek 3px volume bar + live % readout.
+        // Volume row: clickable mute button + sleek 4px volume bar + live % readout.
         let vol_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         vol_row.set_valign(gtk4::Align::End);
 
@@ -703,6 +994,7 @@ impl MediaViews {
 
         let vol_pct_label = gtk4::Label::new(Some("0%"));
         vol_pct_label.add_css_class("media-time");
+        apply_tabular_nums(&vol_pct_label);
         vol_pct_label.set_width_chars(4);
         vol_pct_label.set_xalign(1.0);
 
@@ -904,6 +1196,9 @@ impl MediaViews {
             ear_art,
             ear_fallback,
             backend,
+            audio_viz,
+            card,
+            tint_provider,
             art_frame,
             art_picture,
             art_fallback,
@@ -930,6 +1225,8 @@ impl MediaViews {
             vol_scale,
             vol_pct_label,
             last_art_url: RefCell::new(String::new()),
+            last_hires_key: RefCell::new(String::new()),
+            hires_art_slot: Arc::new(Mutex::new(None)),
             last_lyrics_key: RefCell::new(String::new()),
             lyrics_state: Arc::new(Mutex::new(LyricsData::Idle)),
             updating_scale,
@@ -937,17 +1234,46 @@ impl MediaViews {
         }
     }
 
-    /// Dynamically sizes the square album art AND right-column vertical spacing
-    /// so Media fits cleanly with zero clipping at every Open height (180..300px).
+    /// Sizes the square album art and right-column vertical rhythm for the fixed expanded canvas.
     pub fn update_for_content_height(&self, content_h: i32) {
-        let size = (content_h - 42).clamp(96, 192);
+        let size = (content_h - 46).clamp(112, 208);
         self.art_frame.set_size_request(size, size);
         self.art_picture.set_size_request(size, size);
         self.art_fallback.set_size_request(size, size);
-        self.art_fallback.set_pixel_size((size / 3).clamp(28, 58));
+        self.art_fallback.set_pixel_size((size / 3).clamp(32, 60));
 
-        let spacing = ((content_h - 166) / 2).clamp(6, 26);
+        let spacing = ((content_h - 178) / 2).clamp(8, 28);
         self.right_col.set_spacing(spacing);
+    }
+
+    fn apply_art_tint(&self, rgb: Option<(u8, u8, u8)>) {
+        if let Some((r, g, b)) = rgb {
+            // Elliptical ambient wash centered along the cover's right edge so it blooms softly
+            // behind the title/controls while fading to 0.0 before touching any box edge.
+            let css = format!(
+                ".media-card.art-tinted {{\n    background: radial-gradient(ellipse 46% 50% at 46% 50%, rgba({r}, {g}, {b}, 0.28) 0%, rgba({r}, {g}, {b}, 0.13) 48%, rgba({r}, {g}, {b}, 0.03) 76%, rgba(0, 0, 0, 0) 100%);\n}}\n.media-art-frame.art-tinted {{\n    border-color: rgba({r}, {g}, {b}, 0.28);\n    box-shadow: 0 8px 26px rgba({r}, {g}, {b}, 0.20), 0 6px 16px rgba(0, 0, 0, 0.55);\n}}\n"
+            );
+            self.tint_provider.load_from_string(&css);
+            self.card.add_css_class("art-tinted");
+            self.art_frame.add_css_class("art-tinted");
+            self.audio_viz.set_color(&format!("#{r:02x}{g:02x}{b:02x}"));
+        } else {
+            self.card.remove_css_class("art-tinted");
+            self.art_frame.remove_css_class("art-tinted");
+            self.audio_viz.set_color("#f2f2f6");
+        }
+    }
+
+    fn apply_texture(&self, texture: &gdk::Texture) {
+        let tint = extract_vibrant_rgb(texture);
+        self.apply_art_tint(tint);
+        self.art_picture.set_paintable(Some(texture));
+        self.art_picture.set_visible(true);
+        self.art_fallback.set_visible(false);
+
+        self.ear_art.set_paintable(Some(texture));
+        self.ear_art.set_visible(true);
+        self.ear_fallback.set_visible(false);
     }
 
     pub fn apply_snapshot(&self, snap: &MediaSnapshot, sys_vol: Option<(f64, bool)>) {
@@ -975,8 +1301,7 @@ impl MediaViews {
         }
         if !snap.available {
             self.title_label.set_text("Nothing Playing");
-            self.artist_label
-                .set_text("Play music or a video to control it here");
+            self.artist_label.set_text("No active media");
             self.play_btn.set_icon_name("media-playback-start-symbolic");
             self.prev_btn.set_sensitive(false);
             self.play_btn.set_sensitive(false);
@@ -985,12 +1310,23 @@ impl MediaViews {
             self.lyrics_btn.set_sensitive(false);
             self.pos_label.set_text("0:00");
             self.len_label.set_text("0:00");
+            self.updating_scale.set(true);
+            self.scrub_scale.set_range(0.0, 1.0);
+            self.scrub_scale.set_value(0.0);
+            self.updating_scale.set(false);
             self.scrub_scale.set_sensitive(false);
             self.art_picture.set_visible(false);
             self.art_fallback.set_visible(true);
             self.ear_art.set_visible(false);
             self.ear_fallback.set_visible(true);
-            self.last_art_url.borrow_mut().clear();
+            if !self.last_art_url.borrow().is_empty() {
+                self.last_art_url.borrow_mut().clear();
+                self.apply_art_tint(None);
+            }
+            self.last_hires_key.borrow_mut().clear();
+            if let Ok(mut g) = self.hires_art_slot.lock() {
+                *g = None;
+            }
             self.last_lyrics_key.borrow_mut().clear();
             if let Ok(mut g) = self.lyrics_state.lock() {
                 *g = LyricsData::Idle;
@@ -1221,26 +1557,144 @@ impl MediaViews {
         }
         self.updating_scale.set(false);
 
+        // Apply any freshly downloaded hi-res artwork that just arrived for the current track.
+        let track_key = format!("{}|{}", snap.title, snap.artist);
+        if let Ok(mut slot) = self.hires_art_slot.lock()
+            && let Some((key, bytes)) = slot.take()
+            && key == track_key
+            && let Ok(texture) = gdk::Texture::from_bytes(&glib::Bytes::from(bytes.as_slice()))
+        {
+            self.apply_texture(&texture);
+        }
+
         // Decode and apply album art texture only when URL changes.
         let mut last_url = self.last_art_url.borrow_mut();
-        if *last_url != snap.art_url {
+        let url_changed = *last_url != snap.art_url;
+        let mut needs_hires = false;
+        if url_changed {
             *last_url = snap.art_url.clone();
             if let Some(ref bytes) = snap.art_bytes
                 && let Ok(texture) = gdk::Texture::from_bytes(&glib::Bytes::from(bytes.as_slice()))
             {
-                self.art_picture.set_paintable(Some(&texture));
-                self.art_picture.set_visible(true);
-                self.art_fallback.set_visible(false);
-
-                self.ear_art.set_paintable(Some(&texture));
-                self.ear_art.set_visible(true);
-                self.ear_fallback.set_visible(false);
+                needs_hires = texture.width() < 320 || texture.height() < 320;
+                self.apply_texture(&texture);
             } else {
+                needs_hires = true;
+                self.apply_art_tint(None);
                 self.art_picture.set_visible(false);
                 self.art_fallback.set_visible(true);
                 self.ear_art.set_visible(false);
                 self.ear_fallback.set_visible(true);
             }
         }
+        drop(last_url);
+
+        // If MPRIS only supplied a blurry thumbnail (e.g. Chromium 150x150), fetch crisp 600x600 art.
+        let key_changed = *self.last_hires_key.borrow() != track_key;
+        if (needs_hires || key_changed)
+            && !snap.title.is_empty()
+            && snap.title != "Unknown Track"
+            && !snap.artist.eq_ignore_ascii_case(&snap.player_name)
+            && (needs_hires || snap.art_url.starts_with("file://") || snap.art_url.is_empty())
+        {
+            if key_changed {
+                *self.last_hires_key.borrow_mut() = track_key.clone();
+                let title = snap.title.clone();
+                let artist = snap.artist.clone();
+                let slot_bg = self.hires_art_slot.clone();
+                thread::spawn(move || {
+                    if let Some(bytes) = fetch_hires_art(&title, &artist)
+                        && let Ok(mut guard) = slot_bg.lock()
+                    {
+                        *guard = Some((track_key, bytes));
+                    }
+                });
+            }
+        }
     }
+}
+
+fn apply_tabular_nums(label: &gtk4::Label) {
+    let attrs = gtk4::pango::AttrList::new();
+    attrs.insert(gtk4::pango::AttrFontFeatures::new("tnum"));
+    label.set_attributes(Some(&attrs));
+}
+
+/// Samples a `gdk::Texture` (downloaded as little-endian BGRA8) to pick a pleasant ambient tint.
+/// Prefers vibrant album colors, and gracefully falls back to the cover's average tone for muted art.
+fn extract_vibrant_rgb(texture: &gdk::Texture) -> Option<(u8, u8, u8)> {
+    let w = texture.width() as usize;
+    let h = texture.height() as usize;
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
+        return None;
+    }
+    let stride = w * 4;
+    let mut data = vec![0u8; stride * h];
+    texture.download(&mut data, stride);
+
+    let step_x = (w / 20).max(1);
+    let step_y = (h / 20).max(1);
+    let mut best_score = 0.0f64;
+    let mut best_rgb = (210u8, 210u8, 220u8);
+    let mut sum_r = 0.0f64;
+    let mut sum_g = 0.0f64;
+    let mut sum_b = 0.0f64;
+    let mut count = 0.0f64;
+
+    for y in (0..h).step_by(step_y) {
+        for x in (0..w).step_by(step_x) {
+            let idx = y * stride + x * 4;
+            let b = data[idx] as f64 / 255.0;
+            let g = data[idx + 1] as f64 / 255.0;
+            let r = data[idx + 2] as f64 / 255.0;
+            let a = data[idx + 3] as f64 / 255.0;
+            if a < 0.5 {
+                continue;
+            }
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            let lum = (max + min) * 0.5;
+            if lum > 0.08 && lum < 0.94 {
+                sum_r += r;
+                sum_g += g;
+                sum_b += b;
+                count += 1.0;
+            }
+            let sat = if max > 0.01 { (max - min) / max } else { 0.0 };
+            let lum_weight = 1.0 - ((lum - 0.52).abs() * 1.9).min(1.0);
+            let score = sat * 0.78 + lum_weight * 0.32;
+            if sat > 0.16 && lum > 0.14 && lum < 0.88 && score > best_score {
+                best_score = score;
+                let lift = if max < 0.68 { 0.76 / max.max(0.01) } else { 1.0 };
+                best_rgb = (
+                    ((r * lift).min(1.0) * 255.0).round() as u8,
+                    ((g * lift).min(1.0) * 255.0).round() as u8,
+                    ((b * lift).min(1.0) * 255.0).round() as u8,
+                );
+            }
+        }
+    }
+
+    if best_score > 0.24 {
+        return Some(best_rgb);
+    }
+
+    // Fallback for monochrome / muted album art: use lifted average cover tone.
+    if count > 0.0 {
+        let mut r = sum_r / count;
+        let mut g = sum_g / count;
+        let mut b = sum_b / count;
+        let max = r.max(g).max(b).max(0.01);
+        let lift = (0.72 / max).clamp(0.9, 2.2);
+        r = (r * lift).min(1.0);
+        g = (g * lift).min(1.0);
+        b = (b * lift).min(1.0);
+        return Some((
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (b * 255.0).round() as u8,
+        ));
+    }
+
+    None
 }

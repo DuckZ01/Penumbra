@@ -47,6 +47,7 @@ impl ChecklistViews {
 
         let add_btn = gtk4::Button::from_icon_name("list-add-symbolic");
         add_btn.add_css_class("pill-icon-btn");
+        add_btn.add_css_class("todo-add-btn");
         add_btn.set_valign(gtk4::Align::Center);
         add_btn.set_tooltip_text(Some("Add task"));
 
@@ -60,7 +61,7 @@ impl ChecklistViews {
         page.append(&top_row);
 
         // Empty state card.
-        let empty_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let empty_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         empty_box.add_css_class("clip-empty-card");
         empty_box.set_hexpand(true);
         empty_box.set_vexpand(true);
@@ -75,23 +76,17 @@ impl ChecklistViews {
 
         let empty_title = gtk4::Label::new(Some("All caught up"));
         empty_title.add_css_class("clip-empty-title");
-
-        let empty_sub = gtk4::Label::new(Some("Type above and press Enter to add a task"));
-        empty_sub.add_css_class("shelf-hint");
-        empty_sub.set_valign(gtk4::Align::Start);
-        empty_sub.set_vexpand(true);
+        empty_title.set_valign(gtk4::Align::Start);
+        empty_title.set_vexpand(true);
 
         empty_box.append(&empty_icon);
         empty_box.append(&empty_title);
-        empty_box.append(&empty_sub);
 
-        // Scrollable list of tasks inside a clean #0d0d0d tray card.
-        let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
+        // Scrollable list of tasks sitting directly on #000000 (no nested outer box).
+        let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         list_box.set_hexpand(true);
-        list_box.set_margin_top(8);
-        list_box.set_margin_bottom(8);
-        list_box.set_margin_start(8);
-        list_box.set_margin_end(8);
+        list_box.set_margin_top(2);
+        list_box.set_margin_bottom(2);
 
         let scroller = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -101,7 +96,7 @@ impl ChecklistViews {
             .hexpand(true)
             .child(&list_box)
             .build();
-        scroller.add_css_class("shelf-tray");
+        scroller.add_css_class("clip-scroller");
 
         let content_stack = gtk4::Stack::new();
         content_stack.set_vexpand(true);
