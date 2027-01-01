@@ -40,6 +40,10 @@ window.penumbra-window *:drop(active) {
     padding: 0 14px;
 }
 
+.penumbra-pill.ambient .ambient-row {
+    padding: 0 10px;
+}
+
 .ambient-ear {
     color: rgba(244, 244, 246, 0.92);
     font-size: 13px;
