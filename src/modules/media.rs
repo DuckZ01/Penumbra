@@ -456,6 +456,51 @@ enum LyricsData {
     NotFound,
 }
 
+struct LyricSlot {
+    prev: gtk4::Label,
+    curr: gtk4::Label,
+    next: gtk4::Label,
+}
+
+impl LyricSlot {
+    fn build() -> (gtk4::Box, Self) {
+        let lines = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        lines.set_vexpand(true);
+        lines.set_valign(gtk4::Align::Center);
+
+        let prev = gtk4::Label::new(Some(""));
+        prev.add_css_class("lyric-dim");
+        prev.set_halign(gtk4::Align::Start);
+        prev.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        prev.set_max_width_chars(30);
+
+        let curr = gtk4::Label::new(Some("Play a track to load lyrics"));
+        curr.add_css_class("lyric-active");
+        curr.set_halign(gtk4::Align::Start);
+        curr.set_wrap(true);
+        curr.set_lines(2);
+        curr.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+
+        let next = gtk4::Label::new(Some(""));
+        next.add_css_class("lyric-dim");
+        next.set_halign(gtk4::Align::Start);
+        next.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        next.set_max_width_chars(30);
+
+        lines.append(&prev);
+        lines.append(&curr);
+        lines.append(&next);
+
+        (lines, Self { prev, curr, next })
+    }
+
+    fn set_lines(&self, p: &str, c: &str, n: &str) {
+        self.prev.set_text(p);
+        self.curr.set_text(c);
+        self.next.set_text(n);
+    }
+}
+
 /// UI handles for updating both the expanded Media card and the left ambient ear thumbnail.
 pub struct MediaViews {
     pub page: gtk4::Box,
@@ -472,9 +517,10 @@ pub struct MediaViews {
     next_btn: gtk4::Button,
     lyrics_btn: gtk4::ToggleButton,
     right_stack: gtk4::Stack,
-    lyric_prev: gtk4::Label,
-    lyric_curr: gtk4::Label,
-    lyric_next: gtk4::Label,
+    lyrics_anim_stack: gtk4::Stack,
+    lyric_slots: [LyricSlot; 2],
+    lyric_slot_idx: Cell<usize>,
+    last_lyric_render: RefCell<(Option<usize>, String)>,
     scrub_scale: gtk4::Scale,
     pos_label: gtk4::Label,
     len_label: gtk4::Label,
@@ -567,11 +613,11 @@ impl MediaViews {
         next_btn.set_halign(gtk4::Align::Center);
 
         let lyrics_btn = gtk4::ToggleButton::new();
-        lyrics_btn.set_icon_name("view-list-bulleted-symbolic");
+        lyrics_btn.set_icon_name("audio-input-microphone-symbolic");
         lyrics_btn.add_css_class("media-lyrics-btn");
         lyrics_btn.set_valign(gtk4::Align::Center);
         lyrics_btn.set_halign(gtk4::Align::Center);
-        lyrics_btn.set_tooltip_text(Some("Toggle synced lyrics"));
+        lyrics_btn.set_tooltip_text(Some("Lyrics"));
 
         controls.append(&prev_btn);
         controls.append(&play_btn);
@@ -629,14 +675,14 @@ impl MediaViews {
         right_col.append(&controls);
         right_col.append(&bottom_bars);
 
-        // Synced 3-line lyrics view (crossfades with controls inside the right column).
+        // Animated 3-line lyrics view (2 alternating slots with SlideUp / SlideDown transition).
         let lyrics_page = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         lyrics_page.set_hexpand(true);
         lyrics_page.set_vexpand(true);
         lyrics_page.set_valign(gtk4::Align::Fill);
 
         let lyrics_header = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        let lyrics_hdr_lbl = gtk4::Label::new(Some("Synced Lyrics"));
+        let lyrics_hdr_lbl = gtk4::Label::new(Some("Lyrics"));
         lyrics_hdr_lbl.add_css_class("shelf-hint");
         lyrics_hdr_lbl.set_hexpand(true);
         lyrics_hdr_lbl.set_halign(gtk4::Align::Start);
@@ -647,35 +693,20 @@ impl MediaViews {
         lyrics_header.append(&lyrics_hdr_lbl);
         lyrics_header.append(&lyrics_back_btn);
 
-        let lyrics_lines = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-        lyrics_lines.set_vexpand(true);
-        lyrics_lines.set_valign(gtk4::Align::Center);
+        let (slot_box_a, slot_a) = LyricSlot::build();
+        let (slot_box_b, slot_b) = LyricSlot::build();
 
-        let lyric_prev = gtk4::Label::new(Some(""));
-        lyric_prev.add_css_class("lyric-dim");
-        lyric_prev.set_halign(gtk4::Align::Start);
-        lyric_prev.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        lyric_prev.set_max_width_chars(30);
-
-        let lyric_curr = gtk4::Label::new(Some("Play a track to load lyrics"));
-        lyric_curr.add_css_class("lyric-active");
-        lyric_curr.set_halign(gtk4::Align::Start);
-        lyric_curr.set_wrap(true);
-        lyric_curr.set_lines(2);
-        lyric_curr.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-
-        let lyric_next = gtk4::Label::new(Some(""));
-        lyric_next.add_css_class("lyric-dim");
-        lyric_next.set_halign(gtk4::Align::Start);
-        lyric_next.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        lyric_next.set_max_width_chars(30);
-
-        lyrics_lines.append(&lyric_prev);
-        lyrics_lines.append(&lyric_curr);
-        lyrics_lines.append(&lyric_next);
+        let lyrics_anim_stack = gtk4::Stack::new();
+        lyrics_anim_stack.set_transition_type(gtk4::StackTransitionType::SlideUp);
+        lyrics_anim_stack.set_transition_duration(260);
+        lyrics_anim_stack.set_vexpand(true);
+        lyrics_anim_stack.set_hexpand(true);
+        lyrics_anim_stack.add_named(&slot_box_a, Some("a"));
+        lyrics_anim_stack.add_named(&slot_box_b, Some("b"));
+        lyrics_anim_stack.set_visible_child_name("a");
 
         lyrics_page.append(&lyrics_header);
-        lyrics_page.append(&lyrics_lines);
+        lyrics_page.append(&lyrics_anim_stack);
 
         let right_stack = gtk4::Stack::new();
         right_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
@@ -813,9 +844,10 @@ impl MediaViews {
             next_btn,
             lyrics_btn,
             right_stack,
-            lyric_prev,
-            lyric_curr,
-            lyric_next,
+            lyrics_anim_stack,
+            lyric_slots: [slot_a, slot_b],
+            lyric_slot_idx: Cell::new(0),
+            last_lyric_render: RefCell::new((None, String::new())),
             scrub_scale,
             pos_label,
             len_label,
@@ -916,36 +948,22 @@ impl MediaViews {
             });
         }
 
-        // Update 3-line synced lyrics view when active.
+        // Update animated 3-line lyrics view when active.
         if self.lyrics_btn.is_active() {
             let guard = self.lyrics_state.lock().map(|g| g.clone()).unwrap_or_default();
-            match guard {
-                LyricsData::Idle => {
-                    self.lyric_prev.set_text("");
-                    self.lyric_curr.set_text("Play a track to load lyrics");
-                    self.lyric_next.set_text("");
-                }
-                LyricsData::Loading => {
-                    self.lyric_prev.set_text("");
-                    self.lyric_curr.set_text("Loading lyrics…");
-                    self.lyric_next.set_text("");
-                }
-                LyricsData::NotFound => {
-                    self.lyric_prev.set_text("");
-                    self.lyric_curr.set_text("No lyrics found for this track");
-                    self.lyric_next.set_text("");
-                }
-                LyricsData::Plain(lines) => {
-                    self.lyric_prev.set_text(lines.first().map(String::as_str).unwrap_or(""));
-                    self.lyric_curr.set_text(lines.get(1).map(String::as_str).unwrap_or(""));
-                    self.lyric_next.set_text(lines.get(2).map(String::as_str).unwrap_or(""));
-                }
+            let (new_idx, p, c, n) = match &guard {
+                LyricsData::Idle => (None, "", "Play a track to load lyrics", ""),
+                LyricsData::Loading => (None, "", "Loading lyrics…", ""),
+                LyricsData::NotFound => (None, "", "No lyrics found for this track", ""),
+                LyricsData::Plain(lines) => (
+                    None,
+                    lines.first().map(String::as_str).unwrap_or(""),
+                    lines.get(1).map(String::as_str).unwrap_or(""),
+                    lines.get(2).map(String::as_str).unwrap_or(""),
+                ),
                 LyricsData::Synced(entries) => {
                     let pos = snap.position_us;
-                    let idx = entries
-                        .iter()
-                        .rposition(|(ts, _)| *ts <= pos)
-                        .unwrap_or(0);
+                    let idx = entries.iter().rposition(|(ts, _)| *ts <= pos).unwrap_or(0);
                     let prev_txt = if idx > 0 {
                         entries.get(idx - 1).map(|(_, s)| s.as_str()).unwrap_or("")
                     } else {
@@ -953,10 +971,27 @@ impl MediaViews {
                     };
                     let curr_txt = entries.get(idx).map(|(_, s)| s.as_str()).unwrap_or("♪");
                     let next_txt = entries.get(idx + 1).map(|(_, s)| s.as_str()).unwrap_or("");
-                    self.lyric_prev.set_text(prev_txt);
-                    self.lyric_curr.set_text(curr_txt);
-                    self.lyric_next.set_text(next_txt);
+                    (Some(idx), prev_txt, curr_txt, next_txt)
                 }
+            };
+
+            let render_key = format!("{p}|{c}|{n}");
+            let mut last = self.last_lyric_render.borrow_mut();
+            if last.1 != render_key {
+                let transition = match (last.0, new_idx) {
+                    (Some(old_i), Some(new_i)) if new_i < old_i => {
+                        gtk4::StackTransitionType::SlideDown
+                    }
+                    (Some(_), Some(_)) => gtk4::StackTransitionType::SlideUp,
+                    _ => gtk4::StackTransitionType::Crossfade,
+                };
+                *last = (new_idx, render_key);
+                let next_slot = 1 - self.lyric_slot_idx.get();
+                self.lyric_slot_idx.set(next_slot);
+                self.lyric_slots[next_slot].set_lines(p, c, n);
+                self.lyrics_anim_stack.set_transition_type(transition);
+                self.lyrics_anim_stack
+                    .set_visible_child_name(if next_slot == 0 { "a" } else { "b" });
             }
         }
 

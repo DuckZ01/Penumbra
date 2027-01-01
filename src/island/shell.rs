@@ -7,7 +7,6 @@ use crate::modules::clipboard::ClipboardViews;
 use crate::modules::hud::HudViews;
 use crate::modules::media::{MediaBackend, MediaViews};
 use crate::modules::notes::NotesViews;
-use crate::modules::privacy::PrivacyViews;
 use crate::modules::shelf::ShelfViews;
 use crate::modules::timer::TimerViews;
 use gtk4::cairo;
@@ -24,7 +23,6 @@ use std::rc::Rc;
 /// pointer events outside the pill pass straight through to windows below.
 const MAX_CANVAS_WIDTH: i32 = 640;
 const MAX_CANVAS_HEIGHT: i32 = 380;
-const AMBIENT_PRIVACY_EXTRA_WIDTH: i32 = 52;
 const AMBIENT_MEDIA_EXTRA_WIDTH: i32 = 104;
 const AMBIENT_TIMER_EXTRA_WIDTH: i32 = 128;
 const AMBIENT_HUD_EXTRA_WIDTH: i32 = 164;
@@ -71,10 +69,8 @@ impl SharedState {
                     AMBIENT_HUD_EXTRA_WIDTH
                 } else if self.smart_ctx.timer_running {
                     AMBIENT_TIMER_EXTRA_WIDTH
-                } else if self.smart_ctx.media_playing {
-                    AMBIENT_MEDIA_EXTRA_WIDTH
                 } else {
-                    AMBIENT_PRIVACY_EXTRA_WIDTH
+                    AMBIENT_MEDIA_EXTRA_WIDTH
                 };
                 ((nw + extra) as f64, nh as f64)
             }
@@ -193,7 +189,6 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     let notes_views = NotesViews::build();
     let clipboard_views = ClipboardViews::build();
     let hud_views = HudViews::start();
-    let privacy_views = PrivacyViews::start();
 
     // --- Top bar inside the pill (flanks the physical notch cutout!) ---
     // When Ambient: shows Live Activities (HUD / album art + waves / timer).
@@ -244,7 +239,6 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     right_ear.append(&hud_views.right_box);
     right_ear.append(&timer_views.ear_label);
     right_ear.append(&wave_widget);
-    right_ear.append(&privacy_views.dots_box);
 
     // Expanded top-right controls (sits right of the physical notch): Settings gear + Menu.
     let header_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
@@ -621,7 +615,6 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let shelf_views = shelf_views.clone();
         let timer_views = timer_views.clone();
         let hud_views = hud_views.clone();
-        let privacy_views = privacy_views.clone();
         let fullscreen_watcher = fullscreen_watcher.clone();
         let wave_widget = wave_widget.clone();
         let ear_art_frame = ear_art_frame.clone();
@@ -634,13 +627,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
 
             let is_fullscreen = fullscreen_watcher.is_fullscreen();
             let hud_snap = hud_views.snapshot();
-            let priv_snap = privacy_views.snapshot();
-            let (hud_enabled, privacy_enabled) = {
-                let st = shared.borrow();
-                (st.config.hud_enabled, st.config.privacy_dots_enabled)
-            };
+            let hud_enabled = shared.borrow().config.hud_enabled;
             let show_hud = !is_fullscreen && hud_enabled && hud_snap.active;
-            let show_privacy = !is_fullscreen && privacy_enabled && priv_snap.any_active();
 
             // Update MPRIS/media every 3rd tick (~240ms) to stay lightweight.
             let (media_playing, timer_on, shelf_items) = if count % 3 == 1 {
@@ -662,7 +650,6 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
 
             // Hardware HUD temporarily takes over Live Activities while active, then hands back.
             hud_views.apply_snapshot(&hud_snap, show_hud);
-            privacy_views.apply_snapshot(priv_snap, !show_hud && show_privacy);
             ear_art_frame.set_visible(!is_fullscreen && !show_hud && media_playing);
             ear_timer_icon.set_visible(!is_fullscreen && !show_hud && timer_on && !media_playing);
             timer_views.ear_label.set_visible(!is_fullscreen && !show_hud && timer_on);
@@ -674,7 +661,6 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 st.smart_ctx.timer_running = timer_on;
                 st.smart_ctx.shelf_has_items = shelf_items;
                 st.smart_ctx.hud_active = show_hud;
-                st.smart_ctx.privacy_active = show_privacy;
                 st.smart_ctx.fullscreen_active = is_fullscreen;
                 if st.island_state != IslandState::Expanded {
                     let rest = st.smart_ctx.resting_state(&st.config);
@@ -1185,18 +1171,6 @@ fn build_settings_page(
         });
     }
     card_toggles.append(&switch_row("Hardware HUD (volume / brightness)", &hud_sw));
-
-    let privacy_sw = gtk4::Switch::new();
-    privacy_sw.set_active(shared.borrow().config.privacy_dots_enabled);
-    {
-        let shared = shared.clone();
-        privacy_sw.connect_active_notify(move |sw| {
-            let mut st = shared.borrow_mut();
-            st.config.privacy_dots_enabled = sw.is_active();
-            let _ = st.config.save();
-        });
-    }
-    card_toggles.append(&switch_row("Privacy dots (mic / camera)", &privacy_sw));
     vbox.append(&card_toggles);
 
     // --- Section 3: Sizing & Timing Sliders (compact inline value + reset) ---
@@ -1387,7 +1361,6 @@ fn build_settings_page(
         let smart_sw = smart_sw.clone();
         let live_sw = live_sw.clone();
         let hud_sw = hud_sw.clone();
-        let privacy_sw = privacy_sw.clone();
         let accent_provider = accent_provider.clone();
         let audio_viz = audio_viz.clone();
         let close_scale = close_scale.clone();
@@ -1419,7 +1392,6 @@ fn build_settings_page(
             smart_sw.set_active(defs.smart_overrides);
             live_sw.set_active(defs.ambient_ears_enabled);
             hud_sw.set_active(defs.hud_enabled);
-            privacy_sw.set_active(defs.privacy_dots_enabled);
             close_scale.set_value(defs.hover_close_delay_ms as f64);
             exp_w_scale.set_value(defs.notch_override.expanded_width as f64);
             exp_h_scale.set_value(defs.notch_override.expanded_height as f64);
