@@ -198,6 +198,10 @@ impl HudViews {
         self.latest_vol.lock().ok().and_then(|g| *g)
     }
 
+    pub fn trigger_synthetic(&self, kind: HudKind, fraction: f64, muted: bool) {
+        record_event(&self.state, kind, fraction, muted);
+    }
+
     pub fn snapshot(&self) -> HudSnapshot {
         let g = self.state.lock().unwrap();
         let active = g

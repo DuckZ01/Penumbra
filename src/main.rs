@@ -1,5 +1,6 @@
 mod config;
 mod hardware;
+mod ipc;
 mod island;
 mod modules;
 mod process;
@@ -11,6 +12,12 @@ use libadwaita as adw;
 const APP_ID: &str = "dev.penumbra.Island";
 
 fn main() -> gtk4::glib::ExitCode {
+    // Handle `penumbra ctl <cmd>` directly over the Unix socket without initializing GTK/Wayland.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("ctl") {
+        return ipc::run_cli(&args[2..]);
+    }
+
     // Default to GTK4's unified GL renderer unless the user explicitly chose one.
     // Avoids noisy Mesa Vulkan ICD probing warnings on Apple Silicon and uses less VRAM.
     if std::env::var_os("GSK_RENDERER").is_none() {
@@ -33,6 +40,10 @@ fn main() -> gtk4::glib::ExitCode {
         }
         let win = island::shell::build_island_window(app);
         win.present();
+    });
+
+    app.connect_shutdown(|_| {
+        ipc::cleanup_socket();
     });
 
     app.run()

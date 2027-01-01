@@ -1,12 +1,13 @@
 use crate::config::{Config, ModuleId};
 use crate::hardware::{FullscreenWatcher, HardwareProfile, NotchGeometry};
+use crate::ipc::{HudTrigger, IpcCommand, TabTarget};
 use crate::island::state::{IslandState, SmartContext};
 use crate::modules::audio::AudioVisualizer;
 use crate::modules::camera::CameraViews;
 use crate::modules::checklist::ChecklistViews;
 use crate::modules::clipboard::ClipboardViews;
 use crate::modules::colorpicker::ColorPickerViews;
-use crate::modules::hud::HudViews;
+use crate::modules::hud::{HudKind, HudViews};
 use crate::modules::media::{MediaBackend, MediaViews};
 use crate::modules::notes::NotesViews;
 use crate::modules::shelf::ShelfViews;
@@ -877,6 +878,178 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 sync_keyboard_mode(&window_done, ModuleId::ColorPicker);
             },
         );
+    }
+
+    // Lightweight Unix socket IPC server (`penumbra ctl <cmd>`) for scripting and automated visual testing.
+    {
+        let shared = shared.clone();
+        let window = window.clone();
+        let stack = stack.clone();
+        let title_label = title_label.clone();
+        let pin_btn = pin_btn.clone();
+        let camera_views = camera_views.clone();
+        let timer_views = timer_views.clone();
+        let hud_views = hud_views.clone();
+        let ear_art_frame = ear_art_frame.clone();
+        let ear_timer_icon = ear_timer_icon.clone();
+        let wave_widget = wave_widget.clone();
+        let transition_to = transition_to.clone();
+
+        crate::ipc::start_server(move |cmd| {
+            let cancel_timers = |shared: &Rc<RefCell<SharedState>>| {
+                let mut st = shared.borrow_mut();
+                if let Some(id) = st.open_timer.take() {
+                    id.remove();
+                }
+                if let Some(id) = st.close_timer.take() {
+                    id.remove();
+                }
+            };
+
+            match cmd {
+                IpcCommand::Open => {
+                    cancel_timers(&shared);
+                    transition_to(IslandState::Expanded);
+                    Ok(String::new())
+                }
+                IpcCommand::Close => {
+                    let rest = {
+                        let mut st = shared.borrow_mut();
+                        if let Some(id) = st.open_timer.take() {
+                            id.remove();
+                        }
+                        if let Some(id) = st.close_timer.take() {
+                            id.remove();
+                        }
+                        st.smart_ctx.resting_state(&st.config)
+                    };
+                    transition_to(rest);
+                    Ok(String::new())
+                }
+                IpcCommand::Toggle => {
+                    let maybe_rest = {
+                        let mut st = shared.borrow_mut();
+                        if let Some(id) = st.open_timer.take() {
+                            id.remove();
+                        }
+                        if let Some(id) = st.close_timer.take() {
+                            id.remove();
+                        }
+                        if st.island_state == IslandState::Expanded {
+                            Some(st.smart_ctx.resting_state(&st.config))
+                        } else {
+                            None
+                        }
+                    };
+                    match maybe_rest {
+                        Some(rest) => transition_to(rest),
+                        None => transition_to(IslandState::Expanded),
+                    }
+                    Ok(String::new())
+                }
+                IpcCommand::Pin => {
+                    pin_btn.set_active(true);
+                    Ok(String::new())
+                }
+                IpcCommand::Unpin => {
+                    pin_btn.set_active(false);
+                    Ok(String::new())
+                }
+                IpcCommand::Tab(target) => {
+                    let (module, sw_mode) = match target {
+                        TabTarget::Media => (ModuleId::Media, None),
+                        TabTarget::Shelf => (ModuleId::Shelf, None),
+                        TabTarget::Timer => (ModuleId::Timer, Some(false)),
+                        TabTarget::Stopwatch => (ModuleId::Timer, Some(true)),
+                        TabTarget::Camera => (ModuleId::Camera, None),
+                        TabTarget::Notes => (ModuleId::Notes, None),
+                        TabTarget::Clipboard => (ModuleId::Clipboard, None),
+                        TabTarget::Checklist => (ModuleId::Checklist, None),
+                        TabTarget::ColorPicker => (ModuleId::ColorPicker, None),
+                        TabTarget::Menu => (ModuleId::Menu, None),
+                        TabTarget::Settings => (ModuleId::Settings, None),
+                    };
+
+                    let already_expanded = {
+                        let mut st = shared.borrow_mut();
+                        if let Some(id) = st.open_timer.take() {
+                            id.remove();
+                        }
+                        if let Some(id) = st.close_timer.take() {
+                            id.remove();
+                        }
+                        st.island_state == IslandState::Expanded
+                    };
+                    if !already_expanded {
+                        transition_to(IslandState::Expanded);
+                    }
+
+                    shared.borrow_mut().active_module = module;
+                    stack.set_visible_child_name(module.as_stack_name());
+                    title_label.set_text(module.label());
+                    camera_views.set_active(module == ModuleId::Camera);
+                    sync_keyboard_mode(&window, module);
+                    if let Some(is_sw) = sw_mode {
+                        timer_views.set_stopwatch_mode(is_sw);
+                    }
+                    Ok(String::new())
+                }
+                IpcCommand::Hud { kind, percent } => {
+                    let (hud_kind, muted) = match kind {
+                        HudTrigger::Volume => (HudKind::Volume, false),
+                        HudTrigger::Muted => (HudKind::Volume, true),
+                        HudTrigger::Brightness => (HudKind::Brightness, false),
+                    };
+                    hud_views.trigger_synthetic(hud_kind, percent as f64 / 100.0, muted);
+                    let snap = hud_views.snapshot();
+                    let should_ambient = {
+                        let mut st = shared.borrow_mut();
+                        st.smart_ctx.hud_active = true;
+                        st.island_state != IslandState::Expanded
+                    };
+                    if should_ambient {
+                        hud_views.apply_snapshot(&snap, true);
+                        ear_art_frame.set_visible(false);
+                        ear_timer_icon.set_visible(false);
+                        timer_views.ear_label.set_visible(false);
+                        wave_widget.set_visible(false);
+                        transition_to(IslandState::Ambient);
+                    }
+                    Ok(String::new())
+                }
+                IpcCommand::State => {
+                    let st = shared.borrow();
+                    let state_str = match st.island_state {
+                        IslandState::Idle => "idle",
+                        IslandState::Ambient => "ambient",
+                        IslandState::Expanded => "expanded",
+                    };
+                    let active_mod = if st.active_module == ModuleId::Timer
+                        && timer_views.is_stopwatch_mode()
+                    {
+                        "stopwatch"
+                    } else {
+                        st.active_module.as_stack_name()
+                    };
+                    let (tw, th) = st.target_dimensions(st.island_state);
+                    let (nw, nh, top_off) = st.base_notch();
+                    Ok(format!(
+                        "{{\"state\":\"{}\",\"active_module\":\"{}\",\"pinned\":{},\"target_width\":{},\"target_height\":{},\"current_width\":{:.1},\"current_height\":{:.1},\"notch_width\":{},\"notch_height\":{},\"notch_top_offset\":{},\"flush_with_notch\":{}}}",
+                        state_str,
+                        active_mod,
+                        st.pinned,
+                        tw.round() as i32,
+                        th.round() as i32,
+                        st.current_width,
+                        st.current_height,
+                        nw,
+                        nh,
+                        top_off,
+                        st.detected_geom.flush_with_notch
+                    ))
+                }
+            }
+        });
     }
 
     // Log detected hardware for quick debugging.

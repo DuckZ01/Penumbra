@@ -69,6 +69,7 @@ src/
 ├── main.rs            # Defaults GSK_RENDERER=gl if unset, loads base CSS, launches AdwApplication
 ├── config.rs          # ~/.config/penumbra/config.toml (serde/toml) + ModuleId enum
 ├── hardware.rs        # Apple Silicon notch detection + event-driven niri FullscreenWatcher
+├── ipc.rs             # Lightweight Unix socket IPC (`$XDG_RUNTIME_DIR/penumbra.sock`) & `penumbra ctl` CLI
 ├── process.rs         # `die_with_parent` (`PR_SET_PDEATHSIG`) helper so long-lived child watchers never orphan
 ├── island/
 │   ├── state.rs       # IslandState + SmartContext priority & resting state resolution
@@ -111,6 +112,36 @@ src/
    - `window.penumbra-window *:drop(active) { outline: none; box-shadow: none; }` suppresses the giant cyan DND outline.
    - `margin: 0px; padding: 0px;` on `scale slider` prevents negative gizmo min-size warnings.
    - `gtk4::ToggleButton` CSS node is `button`, not `togglebutton`.
+
+## Visual & Automated Testing
+
+Penumbra exposes a lightweight Unix domain socket IPC at `$XDG_RUNTIME_DIR/penumbra.sock` (cleaned up on exit) driven via `penumbra ctl <cmd>`. The CLI client talks directly to the socket without initializing GTK4/Wayland, so it never steals focus or spawns a second window.
+
+### `penumbra ctl` Commands
+
+- `penumbra ctl open` / `close` / `toggle` — transition between `Expanded` and resting (`Idle`/`Ambient`).
+- `penumbra ctl pin` / `unpin` — toggle pinned state (keeps the island open for screenshots without mouse hover).
+- `penumbra ctl tab <name>` — open and switch directly to a module/view: `media`, `shelf`, `timer`, `stopwatch`, `camera`, `notes`, `clipboard`, `checklist`, `colorpicker`, `menu`, `settings`.
+- `penumbra ctl hud <volume|muted|brightness> <0-100>` — trigger the Ambient hardware HUD for 1.6s (closes/morphs into `Ambient` when not expanded).
+- `penumbra ctl state` — print current state as JSON (`state`, `active_module`, `pinned`, `target_width`, `target_height`, `current_width`, `current_height`, `notch_width`, `notch_height`, `notch_top_offset`, `flush_with_notch`).
+
+### `grim` Screenshot Workflow
+
+Use `grim` for silent Wayland screenshots that do not touch the clipboard or hijack the cursor:
+
+```fish
+# 1. Pin open and switch to the view under test
+penumbra ctl pin; and penumbra ctl tab settings
+
+# 2. Wait ~300ms for the 220ms EaseOutCubic reveal + 140ms crossfade to settle
+sleep 0.35
+
+# 3. Capture full screen (or crop top-center around the notch, e.g. `-g "480,0 640x360"` at 1600x1040 logical)
+grim /tmp/penumbra-test.png
+
+# 4. Always unpin, close, and delete temporary PNGs when done
+penumbra ctl unpin; and penumbra ctl close; and rm -f /tmp/penumbra-test.png
+```
 
 ## Dev & Install Commands
 

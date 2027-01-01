@@ -40,6 +40,8 @@ pub struct TimerViews {
     pub ear_label: gtk4::Label,
     state: Rc<RefCell<TimerState>>,
     mode_stack: gtk4::Stack,
+    timer_tab_btn: gtk4::ToggleButton,
+    sw_tab_btn: gtk4::ToggleButton,
     timer_readout: gtk4::Label,
     timer_progress: gtk4::ProgressBar,
     timer_start_btn: gtk4::Button,
@@ -238,6 +240,8 @@ impl TimerViews {
             ear_label,
             state,
             mode_stack,
+            timer_tab_btn: timer_tab_btn.clone(),
+            sw_tab_btn: sw_tab_btn.clone(),
             timer_readout,
             timer_progress,
             timer_start_btn: timer_start_btn.clone(),
@@ -479,6 +483,20 @@ impl TimerViews {
     pub fn is_running(&self) -> bool {
         let st = self.state.borrow();
         st.timer_running || st.sw_running()
+    }
+
+    pub fn set_stopwatch_mode(&self, stopwatch: bool) {
+        if stopwatch {
+            self.sw_tab_btn.set_active(true);
+            self.mode_stack.set_visible_child_name("stopwatch");
+        } else {
+            self.timer_tab_btn.set_active(true);
+            self.mode_stack.set_visible_child_name("timer");
+        }
+    }
+
+    pub fn is_stopwatch_mode(&self) -> bool {
+        self.mode_stack.visible_child_name().as_deref() == Some("stopwatch")
     }
 
     fn sync_ui(&self) {
