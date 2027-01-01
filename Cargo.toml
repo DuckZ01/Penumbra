@@ -3,6 +3,7 @@ name = "penumbra"
 version = "0.1.0"
 edition = "2024"
 description = "Dynamic Island for MacBooks running Linux on Wayland"
+license = "GPL-3.0-only"
 
 [dependencies]
 gtk4 = { version = "0.11", features = ["v4_14"] }

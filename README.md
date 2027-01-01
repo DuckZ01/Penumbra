@@ -67,4 +67,4 @@ Managed in-app via the Settings panel and persisted to `~/.config/penumbra/`:
 
 ## License
 
-MIT
+GPL-3.0
