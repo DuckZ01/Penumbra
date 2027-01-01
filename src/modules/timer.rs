@@ -47,10 +47,10 @@ pub struct TimerViews {
     progress: gtk4::ProgressBar,
     left_steps: gtk4::Box,
     right_steps: gtk4::Box,
-    middle_stack: gtk4::Stack,
+    presets_row: gtk4::Box,
     laps_label: gtk4::Label,
     start_btn: gtk4::Button,
-    lap_btn: gtk4::Button,
+    split_btn: gtk4::Button,
 }
 
 impl TimerViews {
@@ -139,40 +139,24 @@ impl TimerViews {
         progress.set_fraction(0.0);
         progress.set_hexpand(true);
 
+        let laps_label = gtk4::Label::new(None);
+        laps_label.add_css_class("timer-laps-label");
+        laps_label.set_hexpand(true);
+        laps_label.set_halign(gtk4::Align::Center);
+        laps_label.set_ellipsize(gtk4::pango::EllipsizeMode::Start);
+        laps_label.set_visible(false);
+
         hero.append(&hero_row);
         hero.append(&progress);
+        hero.append(&laps_label);
 
-        // Row 2: Presets strip (Timer mode) or Laps readout strip (Stopwatch mode).
+        // Row 2: Presets strip (Timer mode only; hidden in Stopwatch mode so hero fills as one big card).
         let presets_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         presets_row.set_homogeneous(true);
         presets_row.set_hexpand(true);
         presets_row.set_vexpand(true);
 
-        let laps_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        laps_box.add_css_class("timer-laps-strip");
-        laps_box.set_hexpand(true);
-        laps_box.set_vexpand(true);
-        laps_box.set_halign(gtk4::Align::Fill);
-        laps_box.set_valign(gtk4::Align::Fill);
-
-        let laps_label = gtk4::Label::new(Some("Press Lap while running"));
-        laps_label.add_css_class("timer-laps-label");
-        laps_label.set_hexpand(true);
-        laps_label.set_halign(gtk4::Align::Center);
-        laps_label.set_valign(gtk4::Align::Center);
-        laps_label.set_ellipsize(gtk4::pango::EllipsizeMode::Start);
-        laps_box.append(&laps_label);
-
-        let middle_stack = gtk4::Stack::new();
-        middle_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
-        middle_stack.set_transition_duration(120);
-        middle_stack.set_hexpand(true);
-        middle_stack.set_vexpand(true);
-        middle_stack.add_named(&presets_row, Some("timer"));
-        middle_stack.add_named(&laps_box, Some("stopwatch"));
-        middle_stack.set_visible_child_name("timer");
-
-        // Row 3: Full-width action bar (Start/Pause + optional Lap + Reset).
+        // Row 3: Full-width action bar (Start/Pause + optional Split + Reset).
         let actions_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         actions_row.set_hexpand(true);
         actions_row.set_vexpand(true);
@@ -183,23 +167,23 @@ impl TimerViews {
         start_btn.set_vexpand(true);
         start_btn.set_sensitive(false);
 
-        let lap_btn = gtk4::Button::with_label("Lap");
-        lap_btn.add_css_class("timer-reset-btn");
-        lap_btn.set_vexpand(true);
-        lap_btn.set_visible(false);
-        lap_btn.set_sensitive(false);
+        let split_btn = gtk4::Button::with_label("Split");
+        split_btn.add_css_class("timer-reset-btn");
+        split_btn.set_vexpand(true);
+        split_btn.set_visible(false);
+        split_btn.set_sensitive(false);
 
         let reset_btn = gtk4::Button::with_label("Reset");
         reset_btn.add_css_class("timer-reset-btn");
         reset_btn.set_vexpand(true);
 
         actions_row.append(&start_btn);
-        actions_row.append(&lap_btn);
+        actions_row.append(&split_btn);
         actions_row.append(&reset_btn);
 
         page.append(&mode_row);
         page.append(&hero);
-        page.append(&middle_stack);
+        page.append(&presets_row);
         page.append(&actions_row);
 
         let ear_label = gtk4::Label::new(Some("00:00"));
@@ -214,10 +198,10 @@ impl TimerViews {
             progress,
             left_steps,
             right_steps,
-            middle_stack,
+            presets_row: presets_row.clone(),
             laps_label,
             start_btn: start_btn.clone(),
-            lap_btn: lap_btn.clone(),
+            split_btn: split_btn.clone(),
         };
 
         // Wire mode toggle buttons.
@@ -320,10 +304,10 @@ impl TimerViews {
             });
         }
 
-        // Lap button (Stopwatch mode).
+        // Split button (Stopwatch mode).
         {
             let v = views.clone();
-            lap_btn.connect_clicked(move |_| {
+            split_btn.connect_clicked(move |_| {
                 {
                     let mut st = v.state.borrow_mut();
                     if st.sw_running() {
@@ -433,8 +417,9 @@ impl TimerViews {
                 self.left_steps.set_visible(true);
                 self.right_steps.set_visible(true);
                 self.progress.set_visible(true);
-                self.middle_stack.set_visible_child_name("timer");
-                self.lap_btn.set_visible(false);
+                self.presets_row.set_visible(true);
+                self.laps_label.set_visible(false);
+                self.split_btn.set_visible(false);
 
                 let text = if st.timer_finished {
                     "Done!".to_string()
@@ -464,9 +449,9 @@ impl TimerViews {
                 self.left_steps.set_visible(false);
                 self.right_steps.set_visible(false);
                 self.progress.set_visible(false);
-                self.middle_stack.set_visible_child_name("stopwatch");
-                self.lap_btn.set_visible(true);
-                self.lap_btn.set_sensitive(st.sw_running());
+                self.presets_row.set_visible(false);
+                self.split_btn.set_visible(true);
+                self.split_btn.set_sensitive(st.sw_running());
                 self.readout.remove_css_class("done");
 
                 let ms = st.sw_elapsed_ms();
@@ -477,17 +462,18 @@ impl TimerViews {
                 self.start_btn.set_sensitive(true);
 
                 if st.sw_laps.is_empty() {
-                    self.laps_label.set_text("Press Lap while running");
+                    self.laps_label.set_visible(false);
                 } else {
                     let start_idx = st.sw_laps.len().saturating_sub(3);
                     let parts: Vec<String> = st.sw_laps[start_idx..]
                         .iter()
                         .enumerate()
                         .map(|(i, &lap_ms)| {
-                            format!("L{} {}", start_idx + i + 1, format_mmss_tenth(lap_ms))
+                            format!("S{} {}", start_idx + i + 1, format_mmss_tenth(lap_ms))
                         })
                         .collect();
                     self.laps_label.set_text(&parts.join("   •   "));
+                    self.laps_label.set_visible(true);
                 }
             }
         }
