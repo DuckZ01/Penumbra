@@ -2,7 +2,7 @@
 name = "penumbra"
 version = "0.1.0"
 edition = "2024"
-description = "Dynamic Island for MacBooks running Linux on Wayland"
+description = "Native Wayland Dynamic Island for Linux, written in Rust."
 license = "GPL-3.0-only"
 
 [dependencies]
