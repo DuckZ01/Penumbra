@@ -4,7 +4,9 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use std::cell::RefCell;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,11 +24,14 @@ pub struct ShelfItem {
 pub struct ShelfViews {
     pub page: gtk4::Box,
     items: Rc<RefCell<Vec<ShelfItem>>>,
+    selected_id: Rc<RefCell<Option<u64>>>,
     next_id: Rc<RefCell<u64>>,
     list_box: gtk4::Box,
     empty_box: gtk4::Box,
     clear_btn: gtk4::Button,
     count_label: gtk4::Label,
+    action_bar: gtk4::Box,
+    convert_box: gtk4::Box,
     on_drag_out_done: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
@@ -101,14 +106,46 @@ impl ShelfViews {
         content_stack.set_visible_child_name("empty");
         page.append(&content_stack);
 
+        // Inline quick-actions strip (shown when a parked file is clicked/selected;
+        // avoids Wayland popups that would trigger `leave` and close the island).
+        let action_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        action_bar.add_css_class("shelf-action-bar");
+        action_bar.set_visible(false);
+
+        let copy_path_btn = gtk4::Button::with_label("Copy Path");
+        copy_path_btn.add_css_class("shelf-act-btn");
+
+        let zip_btn = gtk4::Button::with_label("Zip");
+        zip_btn.add_css_class("shelf-act-btn");
+
+        let convert_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        convert_box.set_visible(false);
+        let to_png_btn = gtk4::Button::with_label("PNG");
+        to_png_btn.add_css_class("shelf-act-btn");
+        let to_jpg_btn = gtk4::Button::with_label("JPG");
+        to_jpg_btn.add_css_class("shelf-act-btn");
+        let to_webp_btn = gtk4::Button::with_label("WebP");
+        to_webp_btn.add_css_class("shelf-act-btn");
+        convert_box.append(&to_png_btn);
+        convert_box.append(&to_jpg_btn);
+        convert_box.append(&to_webp_btn);
+
+        action_bar.append(&copy_path_btn);
+        action_bar.append(&zip_btn);
+        action_bar.append(&convert_box);
+        page.append(&action_bar);
+
         let views = Self {
             page,
             items: Rc::new(RefCell::new(Vec::new())),
+            selected_id: Rc::new(RefCell::new(None)),
             next_id: Rc::new(RefCell::new(1)),
             list_box,
             empty_box,
             clear_btn: clear_btn.clone(),
             count_label,
+            action_bar,
+            convert_box,
             on_drag_out_done: Rc::new(RefCell::new(None)),
         };
 
@@ -117,6 +154,7 @@ impl ShelfViews {
             let v = views.clone();
             let content_stack = content_stack.clone();
             clear_btn.connect_clicked(move |_| {
+                *v.selected_id.borrow_mut() = None;
                 let removed: Vec<ShelfItem> = v.items.borrow_mut().drain(..).collect();
                 for item in removed {
                     if item.is_temp {
@@ -127,7 +165,59 @@ impl ShelfViews {
             });
         }
 
-        // Store content_stack reference on the page via widget data? Simpler: attach via helper method.
+        // Wire Copy Path action.
+        {
+            let v = views.clone();
+            copy_path_btn.connect_clicked(move |_| {
+                if let Some(item) = v.selected_item() {
+                    let s = item.path.to_string_lossy().into_owned();
+                    if copy_to_clipboard(&s) {
+                        v.flash_status("Path copied!");
+                    }
+                }
+            });
+        }
+
+        // Wire Zip action (uses `bsdtar -a -cf` into `/tmp/penumbra-shelf/` and parks the zip).
+        {
+            let v = views.clone();
+            let content_stack = content_stack.clone();
+            zip_btn.connect_clicked(move |_| {
+                let Some(item) = v.selected_item() else {
+                    return;
+                };
+                if let Some(zip_path) = zip_item_to_temp(&item.path) {
+                    v.add_item(zip_path, true);
+                    v.rebuild_list(&content_stack);
+                    v.flash_status("Zipped & parked!");
+                } else {
+                    v.flash_status("Zip failed");
+                }
+            });
+        }
+
+        // Wire image format conversions (PNG / JPG / WebP via ffmpeg).
+        for (btn, ext) in [
+            (to_png_btn, "png"),
+            (to_jpg_btn, "jpg"),
+            (to_webp_btn, "webp"),
+        ] {
+            let v = views.clone();
+            let content_stack = content_stack.clone();
+            btn.connect_clicked(move |_| {
+                let Some(item) = v.selected_item() else {
+                    return;
+                };
+                if let Some(out_path) = convert_image_to_temp(&item.path, ext) {
+                    v.add_item(out_path, true);
+                    v.rebuild_list(&content_stack);
+                    v.flash_status(&format!("Converted to {}!", ext.to_uppercase()));
+                } else {
+                    v.flash_status("Convert failed");
+                }
+            });
+        }
+
         let _ = content_stack;
         views
     }
@@ -182,9 +272,33 @@ impl ShelfViews {
     }
 
     fn content_stack(&self) -> Option<gtk4::Stack> {
-        self.page
-            .last_child()
-            .and_then(|w| w.downcast::<gtk4::Stack>().ok())
+        let mut child = self.page.first_child();
+        while let Some(w) = child {
+            if let Ok(stack) = w.clone().downcast::<gtk4::Stack>() {
+                return Some(stack);
+            }
+            child = w.next_sibling();
+        }
+        None
+    }
+
+    fn selected_item(&self) -> Option<ShelfItem> {
+        let sel = (*self.selected_id.borrow())?;
+        self.items.borrow().iter().find(|it| it.id == sel).cloned()
+    }
+
+    fn flash_status(&self, msg: &str) {
+        self.count_label.set_text(msg);
+        let lbl = self.count_label.clone();
+        let count = self.items.borrow().len();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1400), move || {
+            if count == 0 {
+                lbl.set_text("Drop files, images, or text onto the notch");
+            } else {
+                let plural = if count == 1 { "item" } else { "items" };
+                lbl.set_text(&format!("{count} {plural} parked • click for actions"));
+            }
+        });
     }
 
     fn handle_drop_value(&self, value: &glib::Value) -> bool {
@@ -271,6 +385,9 @@ impl ShelfViews {
         if let Some(path) = removed_temp {
             let _ = fs::remove_file(path);
         }
+        if *self.selected_id.borrow() == Some(id) {
+            *self.selected_id.borrow_mut() = None;
+        }
         if let Some(stack) = self.content_stack() {
             self.rebuild_list(&stack);
         }
@@ -283,8 +400,10 @@ impl ShelfViews {
 
         let snapshot = self.items.borrow().clone();
         if snapshot.is_empty() {
+            *self.selected_id.borrow_mut() = None;
             stack.set_visible_child_name("empty");
             self.clear_btn.set_visible(false);
+            self.action_bar.set_visible(false);
             self.count_label
                 .set_text("Drop files, images, or text onto the notch");
             return;
@@ -294,23 +413,57 @@ impl ShelfViews {
         self.clear_btn.set_visible(true);
         let plural = if snapshot.len() == 1 { "item" } else { "items" };
         self.count_label.set_text(&format!(
-            "{} {} parked • drag out to any app",
+            "{} {} parked • click for actions",
             snapshot.len(),
             plural
         ));
 
+        let sel_id = *self.selected_id.borrow();
+        let selected_item = sel_id.and_then(|id| snapshot.iter().find(|it| it.id == id));
+        if let Some(it) = selected_item {
+            self.action_bar.set_visible(true);
+            self.convert_box.set_visible(is_image_path(&it.path));
+        } else {
+            self.action_bar.set_visible(false);
+        }
+
         for item in snapshot {
-            let card = self.build_item_card(&item);
+            let is_sel = sel_id == Some(item.id);
+            let card = self.build_item_card(&item, is_sel);
             self.list_box.append(&card);
         }
     }
 
-    fn build_item_card(&self, item: &ShelfItem) -> gtk4::Overlay {
+    fn build_item_card(&self, item: &ShelfItem, is_selected: bool) -> gtk4::Overlay {
         let overlay = gtk4::Overlay::new();
         overlay.add_css_class("shelf-card");
+        if is_selected {
+            overlay.add_css_class("selected");
+        }
         overlay.set_vexpand(true);
         overlay.set_valign(gtk4::Align::Fill);
         overlay.set_size_request(104, 100);
+
+        // Click to select/deselect for inline quick actions (Copy Path / Zip / Convert).
+        let click = gtk4::GestureClick::new();
+        {
+            let views = self.clone();
+            let item_id = item.id;
+            click.connect_released(move |_, _, _, _| {
+                {
+                    let mut sel = views.selected_id.borrow_mut();
+                    if *sel == Some(item_id) {
+                        *sel = None;
+                    } else {
+                        *sel = Some(item_id);
+                    }
+                }
+                if let Some(stack) = views.content_stack() {
+                    views.rebuild_list(&stack);
+                }
+            });
+        }
+        overlay.add_controller(click);
 
         let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         vbox.set_halign(gtk4::Align::Center);
@@ -414,6 +567,66 @@ fn save_temp_text(text: &str) -> Option<PathBuf> {
     path.push(format!("snippet-{}.txt", unique_stamp()));
     fs::write(&path, text).ok()?;
     Some(path)
+}
+
+fn copy_to_clipboard(text: &str) -> bool {
+    let Ok(mut child) = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let _ = child.wait();
+    true
+}
+
+fn zip_item_to_temp(src: &Path) -> Option<PathBuf> {
+    let parent = src.parent()?;
+    let base = src.file_name()?.to_string_lossy();
+    let stem = src.file_stem()?.to_string_lossy();
+    let mut out = shelf_temp_dir()?;
+    out.push(format!("{stem}.zip"));
+
+    let status = Command::new("bsdtar")
+        .args(["-a", "-cf"])
+        .arg(&out)
+        .arg("-C")
+        .arg(parent)
+        .arg(base.as_ref())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?;
+    if status.success() && out.exists() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn convert_image_to_temp(src: &Path, ext: &str) -> Option<PathBuf> {
+    let stem = src.file_stem()?.to_string_lossy();
+    let mut out = shelf_temp_dir()?;
+    out.push(format!("{stem}-{}.{ext}", unique_stamp() % 10_000));
+
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-loglevel", "error", "-i"])
+        .arg(src)
+        .arg(&out)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?;
+    if status.success() && out.exists() {
+        Some(out)
+    } else {
+        None
+    }
 }
 
 fn is_image_path(path: &Path) -> bool {

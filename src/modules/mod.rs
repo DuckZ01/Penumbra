@@ -4,5 +4,6 @@ pub mod clipboard;
 pub mod hud;
 pub mod media;
 pub mod notes;
+pub mod privacy;
 pub mod shelf;
 pub mod timer;

@@ -1,7 +1,7 @@
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
 use std::process::Command;
@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedValue};
 
@@ -301,6 +301,130 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn fetch_lrclib_lyrics(title: &str, artist: &str, duration_secs: i64) -> LyricsData {
+    if title.is_empty() || title == "Unknown Track" {
+        return LyricsData::NotFound;
+    }
+    let mut url = format!(
+        "https://lrclib.net/api/get?track_name={}&artist_name={}",
+        url_encode(title),
+        url_encode(artist),
+    );
+    if duration_secs > 5 {
+        url.push_str(&format!("&duration={duration_secs}"));
+    }
+
+    let Ok(resp) = ureq::get(&url)
+        .header("User-Agent", "Penumbra/0.1 (Wayland Dynamic Island)")
+        .config()
+        .timeout_global(Some(Duration::from_secs(4)))
+        .build()
+        .call()
+    else {
+        return LyricsData::NotFound;
+    };
+
+    let Ok(body) = resp.into_body().read_to_string() else {
+        return LyricsData::NotFound;
+    };
+
+    if let Some(synced_raw) = extract_json_string(&body, "syncedLyrics") {
+        let parsed = parse_lrc(&synced_raw);
+        if !parsed.is_empty() {
+            return LyricsData::Synced(parsed);
+        }
+    }
+
+    if let Some(plain_raw) = extract_json_string(&body, "plainLyrics") {
+        let lines: Vec<String> = plain_raw
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .take(4)
+            .map(String::from)
+            .collect();
+        if !lines.is_empty() {
+            return LyricsData::Plain(lines);
+        }
+    }
+
+    LyricsData::NotFound
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Extracts a JSON string field (handling `\"`, `\\`, `\n`, `\r`, `\t`) without needing serde_json.
+fn extract_json_string(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":");
+    let start = json.find(&needle)? + needle.len();
+    let rest = json[start..].trim_start();
+    if !rest.starts_with('"') {
+        return None;
+    }
+    let mut chars = rest[1..].chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                'r' => {}
+                't' => out.push('\t'),
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '/' => out.push('/'),
+                other => out.push(other),
+            },
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+fn parse_lrc(raw: &str) -> Vec<(i64, String)> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('[') {
+            continue;
+        }
+        let Some(end) = trimmed.find(']') else {
+            continue;
+        };
+        let ts_str = &trimmed[1..end];
+        let text = trimmed[end + 1..].trim();
+        let Some((m_str, s_str)) = ts_str.split_once(':') else {
+            continue;
+        };
+        let (Ok(mins), Ok(secs)) = (m_str.parse::<f64>(), s_str.parse::<f64>()) else {
+            continue;
+        };
+        let us = ((mins * 60.0 + secs) * 1_000_000.0) as i64;
+        out.push((
+            us,
+            if text.is_empty() {
+                "♪".to_string()
+            } else {
+                text.to_string()
+            },
+        ));
+    }
+    out.sort_by_key(|(ts, _)| *ts);
+    out
+}
+
 fn read_system_volume() -> Option<(f64, bool)> {
     let out = Command::new("wpctl")
         .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
@@ -322,6 +446,16 @@ fn format_time(us: i64) -> String {
     format!("{mins}:{secs:02}")
 }
 
+#[derive(Debug, Clone, Default)]
+enum LyricsData {
+    #[default]
+    Idle,
+    Loading,
+    Synced(Vec<(i64, String)>),
+    Plain(Vec<String>),
+    NotFound,
+}
+
 /// UI handles for updating both the expanded Media card and the left ambient ear thumbnail.
 pub struct MediaViews {
     pub page: gtk4::Box,
@@ -336,13 +470,20 @@ pub struct MediaViews {
     prev_btn: gtk4::Button,
     play_btn: gtk4::Button,
     next_btn: gtk4::Button,
+    lyrics_btn: gtk4::ToggleButton,
+    right_stack: gtk4::Stack,
+    lyric_prev: gtk4::Label,
+    lyric_curr: gtk4::Label,
+    lyric_next: gtk4::Label,
     scrub_scale: gtk4::Scale,
     pos_label: gtk4::Label,
     len_label: gtk4::Label,
     vol_mute_btn: gtk4::Button,
     vol_scale: gtk4::Scale,
     vol_pct_label: gtk4::Label,
-    last_art_url: std::cell::RefCell<String>,
+    last_art_url: RefCell<String>,
+    last_lyrics_key: RefCell<String>,
+    lyrics_state: Arc<Mutex<LyricsData>>,
     updating_scale: Rc<Cell<bool>>,
     updating_vol: Rc<Cell<bool>>,
 }
@@ -425,9 +566,17 @@ impl MediaViews {
         next_btn.set_valign(gtk4::Align::Center);
         next_btn.set_halign(gtk4::Align::Center);
 
+        let lyrics_btn = gtk4::ToggleButton::new();
+        lyrics_btn.set_icon_name("view-list-bulleted-symbolic");
+        lyrics_btn.add_css_class("media-lyrics-btn");
+        lyrics_btn.set_valign(gtk4::Align::Center);
+        lyrics_btn.set_halign(gtk4::Align::Center);
+        lyrics_btn.set_tooltip_text(Some("Toggle synced lyrics"));
+
         controls.append(&prev_btn);
         controls.append(&play_btn);
         controls.append(&next_btn);
+        controls.append(&lyrics_btn);
 
         // Scrub bar row.
         let scrub_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -480,8 +629,111 @@ impl MediaViews {
         right_col.append(&controls);
         right_col.append(&bottom_bars);
 
+        // Synced 3-line lyrics view (crossfades with controls inside the right column).
+        let lyrics_page = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        lyrics_page.set_hexpand(true);
+        lyrics_page.set_vexpand(true);
+        lyrics_page.set_valign(gtk4::Align::Fill);
+
+        let lyrics_header = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let lyrics_hdr_lbl = gtk4::Label::new(Some("Synced Lyrics"));
+        lyrics_hdr_lbl.add_css_class("shelf-hint");
+        lyrics_hdr_lbl.set_hexpand(true);
+        lyrics_hdr_lbl.set_halign(gtk4::Align::Start);
+
+        let lyrics_back_btn = gtk4::Button::from_icon_name("go-previous-symbolic");
+        lyrics_back_btn.add_css_class("media-lyrics-btn");
+        lyrics_back_btn.set_tooltip_text(Some("Back to controls"));
+        lyrics_header.append(&lyrics_hdr_lbl);
+        lyrics_header.append(&lyrics_back_btn);
+
+        let lyrics_lines = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        lyrics_lines.set_vexpand(true);
+        lyrics_lines.set_valign(gtk4::Align::Center);
+
+        let lyric_prev = gtk4::Label::new(Some(""));
+        lyric_prev.add_css_class("lyric-dim");
+        lyric_prev.set_halign(gtk4::Align::Start);
+        lyric_prev.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        lyric_prev.set_max_width_chars(30);
+
+        let lyric_curr = gtk4::Label::new(Some("Play a track to load lyrics"));
+        lyric_curr.add_css_class("lyric-active");
+        lyric_curr.set_halign(gtk4::Align::Start);
+        lyric_curr.set_wrap(true);
+        lyric_curr.set_lines(2);
+        lyric_curr.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+
+        let lyric_next = gtk4::Label::new(Some(""));
+        lyric_next.add_css_class("lyric-dim");
+        lyric_next.set_halign(gtk4::Align::Start);
+        lyric_next.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        lyric_next.set_max_width_chars(30);
+
+        lyrics_lines.append(&lyric_prev);
+        lyrics_lines.append(&lyric_curr);
+        lyrics_lines.append(&lyric_next);
+
+        lyrics_page.append(&lyrics_header);
+        lyrics_page.append(&lyrics_lines);
+
+        let right_stack = gtk4::Stack::new();
+        right_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+        right_stack.set_transition_duration(150);
+        right_stack.set_hexpand(true);
+        right_stack.set_vexpand(true);
+        right_stack.add_named(&right_col, Some("controls"));
+        right_stack.add_named(&lyrics_page, Some("lyrics"));
+        right_stack.set_visible_child_name("controls");
+
+        {
+            let rs = right_stack.clone();
+            lyrics_btn.connect_toggled(move |tb| {
+                rs.set_visible_child_name(if tb.is_active() { "lyrics" } else { "controls" });
+            });
+        }
+        {
+            let lb = lyrics_btn.clone();
+            lyrics_back_btn.connect_clicked(move |_| lb.set_active(false));
+        }
+
+        // Two-finger horizontal trackpad swipe on the Media card skips Next / Previous track.
+        {
+            let scroll = gtk4::EventControllerScroll::new(
+                gtk4::EventControllerScrollFlags::HORIZONTAL,
+            );
+            let accum = Rc::new(Cell::new(0.0f64));
+            let last_skip = Rc::new(RefCell::new(Instant::now() - Duration::from_secs(2)));
+            let b = backend.clone();
+            scroll.connect_scroll(move |_, dx, _| {
+                if dx.abs() < 0.01 {
+                    return glib::Propagation::Proceed;
+                }
+                let mut last = last_skip.borrow_mut();
+                if last.elapsed() < Duration::from_millis(450) {
+                    accum.set(0.0);
+                    return glib::Propagation::Stop;
+                }
+                let total = accum.get() + dx;
+                if total >= 1.8 {
+                    accum.set(0.0);
+                    *last = Instant::now();
+                    b.send(MediaCommand::Next);
+                    return glib::Propagation::Stop;
+                } else if total <= -1.8 {
+                    accum.set(0.0);
+                    *last = Instant::now();
+                    b.send(MediaCommand::Previous);
+                    return glib::Propagation::Stop;
+                }
+                accum.set(total);
+                glib::Propagation::Stop
+            });
+            card.add_controller(scroll);
+        }
+
         card.append(&art_frame);
-        card.append(&right_col);
+        card.append(&right_stack);
         page.append(&card);
 
         // Left ambient ear miniature album art.
@@ -559,13 +811,20 @@ impl MediaViews {
             prev_btn,
             play_btn,
             next_btn,
+            lyrics_btn,
+            right_stack,
+            lyric_prev,
+            lyric_curr,
+            lyric_next,
             scrub_scale,
             pos_label,
             len_label,
             vol_mute_btn,
             vol_scale,
             vol_pct_label,
-            last_art_url: std::cell::RefCell::new(String::new()),
+            last_art_url: RefCell::new(String::new()),
+            last_lyrics_key: RefCell::new(String::new()),
+            lyrics_state: Arc::new(Mutex::new(LyricsData::Idle)),
             updating_scale,
             updating_vol,
         }
@@ -623,12 +882,83 @@ impl MediaViews {
             self.ear_art.set_visible(false);
             self.ear_fallback.set_visible(true);
             self.last_art_url.borrow_mut().clear();
+            self.last_lyrics_key.borrow_mut().clear();
+            if let Ok(mut g) = self.lyrics_state.lock() {
+                *g = LyricsData::Idle;
+            }
+            if self.lyrics_btn.is_active() {
+                self.lyrics_btn.set_active(false);
+                self.right_stack.set_visible_child_name("controls");
+            }
             return;
         }
 
         self.prev_btn.set_sensitive(true);
         self.play_btn.set_sensitive(true);
         self.next_btn.set_sensitive(true);
+
+        // Trigger background lrclib.net lookup when track changes.
+        let lyrics_key = format!("{}|{}", snap.title, snap.artist);
+        if *self.last_lyrics_key.borrow() != lyrics_key {
+            *self.last_lyrics_key.borrow_mut() = lyrics_key;
+            if let Ok(mut g) = self.lyrics_state.lock() {
+                *g = LyricsData::Loading;
+            }
+            let title = snap.title.clone();
+            let artist = snap.artist.clone();
+            let duration_secs = (snap.length_us / 1_000_000).max(0);
+            let state_bg = self.lyrics_state.clone();
+            thread::spawn(move || {
+                let data = fetch_lrclib_lyrics(&title, &artist, duration_secs);
+                if let Ok(mut g) = state_bg.lock() {
+                    *g = data;
+                }
+            });
+        }
+
+        // Update 3-line synced lyrics view when active.
+        if self.lyrics_btn.is_active() {
+            let guard = self.lyrics_state.lock().map(|g| g.clone()).unwrap_or_default();
+            match guard {
+                LyricsData::Idle => {
+                    self.lyric_prev.set_text("");
+                    self.lyric_curr.set_text("Play a track to load lyrics");
+                    self.lyric_next.set_text("");
+                }
+                LyricsData::Loading => {
+                    self.lyric_prev.set_text("");
+                    self.lyric_curr.set_text("Loading lyrics…");
+                    self.lyric_next.set_text("");
+                }
+                LyricsData::NotFound => {
+                    self.lyric_prev.set_text("");
+                    self.lyric_curr.set_text("No lyrics found for this track");
+                    self.lyric_next.set_text("");
+                }
+                LyricsData::Plain(lines) => {
+                    self.lyric_prev.set_text(lines.first().map(String::as_str).unwrap_or(""));
+                    self.lyric_curr.set_text(lines.get(1).map(String::as_str).unwrap_or(""));
+                    self.lyric_next.set_text(lines.get(2).map(String::as_str).unwrap_or(""));
+                }
+                LyricsData::Synced(entries) => {
+                    let pos = snap.position_us;
+                    let idx = entries
+                        .iter()
+                        .rposition(|(ts, _)| *ts <= pos)
+                        .unwrap_or(0);
+                    let prev_txt = if idx > 0 {
+                        entries.get(idx - 1).map(|(_, s)| s.as_str()).unwrap_or("")
+                    } else {
+                        ""
+                    };
+                    let curr_txt = entries.get(idx).map(|(_, s)| s.as_str()).unwrap_or("♪");
+                    let next_txt = entries.get(idx + 1).map(|(_, s)| s.as_str()).unwrap_or("");
+                    self.lyric_prev.set_text(prev_txt);
+                    self.lyric_curr.set_text(curr_txt);
+                    self.lyric_next.set_text(next_txt);
+                }
+            }
+        }
 
         self.title_label.set_text(&snap.title);
         let subtitle = if snap.artist.eq_ignore_ascii_case(&snap.player_name) {

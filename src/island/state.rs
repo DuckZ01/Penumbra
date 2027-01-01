@@ -14,6 +14,7 @@ pub struct SmartContext {
     pub shelf_has_items: bool,
     pub dragging_file: bool,
     pub hud_active: bool,
+    pub privacy_active: bool,
     pub fullscreen_active: bool,
 }
 
@@ -42,6 +43,9 @@ impl SmartContext {
             return IslandState::Idle;
         }
         if config.hud_enabled && self.hud_active {
+            return IslandState::Ambient;
+        }
+        if config.privacy_dots_enabled && self.privacy_active {
             return IslandState::Ambient;
         }
         if config.ambient_ears_enabled && (self.media_playing || self.timer_running) {
