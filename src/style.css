@@ -559,12 +559,6 @@ scale.media-scrub:active slider {
     border: none;
 }
 
-.camera-live-dot {
-    background: #4ade80;
-    border-radius: 50%;
-    box-shadow: 0 0 6px rgba(74, 222, 128, 0.85);
-}
-
 .camera-error-icon {
     color: #ff6b6b;
 }
