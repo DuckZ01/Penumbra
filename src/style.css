@@ -243,15 +243,25 @@ button.menu-tile:active {
     color: @penumbra_accent_fg;
 }
 
-.lyric-dim {
-    font-size: 11px;
-    color: rgba(255, 255, 255, 0.34);
+.lyric-line {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.30);
+    padding: 2px 0;
+    transition: color 280ms ease;
 }
 
-.lyric-active {
-    font-size: 13.5px;
+.lyric-line.active {
     font-weight: 700;
     color: #ffffff;
+}
+
+.lyrics-fade-top {
+    background: linear-gradient(to bottom, #0d0d0d, rgba(13, 13, 13, 0));
+}
+
+.lyrics-fade-bottom {
+    background: linear-gradient(to top, #0d0d0d, rgba(13, 13, 13, 0));
 }
 
 .media-vol-btn {

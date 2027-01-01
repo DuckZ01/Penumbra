@@ -1,6 +1,8 @@
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
+use libadwaita as adw;
+use libadwaita::prelude::AnimationExt;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
@@ -340,7 +342,6 @@ fn fetch_lrclib_lyrics(title: &str, artist: &str, duration_secs: i64) -> LyricsD
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty())
-            .take(4)
             .map(String::from)
             .collect();
         if !lines.is_empty() {
@@ -456,49 +457,20 @@ enum LyricsData {
     NotFound,
 }
 
-struct LyricSlot {
-    prev: gtk4::Label,
-    curr: gtk4::Label,
-    next: gtk4::Label,
-}
-
-impl LyricSlot {
-    fn build() -> (gtk4::Box, Self) {
-        let lines = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-        lines.set_vexpand(true);
-        lines.set_valign(gtk4::Align::Center);
-
-        let prev = gtk4::Label::new(Some(""));
-        prev.add_css_class("lyric-dim");
-        prev.set_halign(gtk4::Align::Start);
-        prev.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        prev.set_max_width_chars(30);
-
-        let curr = gtk4::Label::new(Some("Play a track to load lyrics"));
-        curr.add_css_class("lyric-active");
-        curr.set_halign(gtk4::Align::Start);
-        curr.set_wrap(true);
-        curr.set_lines(2);
-        curr.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-
-        let next = gtk4::Label::new(Some(""));
-        next.add_css_class("lyric-dim");
-        next.set_halign(gtk4::Align::Start);
-        next.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        next.set_max_width_chars(30);
-
-        lines.append(&prev);
-        lines.append(&curr);
-        lines.append(&next);
-
-        (lines, Self { prev, curr, next })
+fn target_scroll_for_label(
+    scroller: &gtk4::ScrolledWindow,
+    list: &gtk4::Box,
+    label: &gtk4::Label,
+) -> Option<f64> {
+    let bounds = label.compute_bounds(list)?;
+    let vadj = scroller.vadjustment();
+    let page = vadj.page_size();
+    let upper = vadj.upper();
+    if page <= 1.0 || upper <= page {
+        return None;
     }
-
-    fn set_lines(&self, p: &str, c: &str, n: &str) {
-        self.prev.set_text(p);
-        self.curr.set_text(c);
-        self.next.set_text(n);
-    }
+    let center = bounds.y() as f64 + bounds.height() as f64 * 0.5;
+    Some((center - page * 0.5).clamp(0.0, (upper - page).max(0.0)))
 }
 
 /// UI handles for updating both the expanded Media card and the left ambient ear thumbnail.
@@ -517,10 +489,13 @@ pub struct MediaViews {
     next_btn: gtk4::Button,
     lyrics_btn: gtk4::ToggleButton,
     right_stack: gtk4::Stack,
-    lyrics_anim_stack: gtk4::Stack,
-    lyric_slots: [LyricSlot; 2],
-    lyric_slot_idx: Cell<usize>,
-    last_lyric_render: RefCell<(Option<usize>, String)>,
+    lyrics_scroller: gtk4::ScrolledWindow,
+    lyrics_list: gtk4::Box,
+    lyric_labels: RefCell<Vec<gtk4::Label>>,
+    lyric_active_idx: Cell<Option<usize>>,
+    lyric_rendered_sig: RefCell<String>,
+    lyric_scroll_anim: RefCell<Option<adw::TimedAnimation>>,
+    lyric_needs_snap: Rc<Cell<bool>>,
     scrub_scale: gtk4::Scale,
     pos_label: gtk4::Label,
     len_label: gtk4::Label,
@@ -675,8 +650,8 @@ impl MediaViews {
         right_col.append(&controls);
         right_col.append(&bottom_bars);
 
-        // Animated 3-line lyrics view (2 alternating slots with SlideUp / SlideDown transition).
-        let lyrics_page = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        // Continuous scrolling lyrics reel with top & bottom fade masks.
+        let lyrics_page = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         lyrics_page.set_hexpand(true);
         lyrics_page.set_vexpand(true);
         lyrics_page.set_valign(gtk4::Align::Fill);
@@ -693,20 +668,39 @@ impl MediaViews {
         lyrics_header.append(&lyrics_hdr_lbl);
         lyrics_header.append(&lyrics_back_btn);
 
-        let (slot_box_a, slot_a) = LyricSlot::build();
-        let (slot_box_b, slot_b) = LyricSlot::build();
+        let lyrics_list = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        lyrics_list.set_hexpand(true);
+        lyrics_list.set_halign(gtk4::Align::Fill);
 
-        let lyrics_anim_stack = gtk4::Stack::new();
-        lyrics_anim_stack.set_transition_type(gtk4::StackTransitionType::SlideUp);
-        lyrics_anim_stack.set_transition_duration(260);
-        lyrics_anim_stack.set_vexpand(true);
-        lyrics_anim_stack.set_hexpand(true);
-        lyrics_anim_stack.add_named(&slot_box_a, Some("a"));
-        lyrics_anim_stack.add_named(&slot_box_b, Some("b"));
-        lyrics_anim_stack.set_visible_child_name("a");
+        let lyrics_scroller = gtk4::ScrolledWindow::new();
+        lyrics_scroller.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::External);
+        lyrics_scroller.set_vexpand(true);
+        lyrics_scroller.set_hexpand(true);
+        lyrics_scroller.set_child(Some(&lyrics_list));
+
+        let fade_top = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        fade_top.add_css_class("lyrics-fade-top");
+        fade_top.set_size_request(-1, 20);
+        fade_top.set_valign(gtk4::Align::Start);
+        fade_top.set_hexpand(true);
+        fade_top.set_can_target(false);
+
+        let fade_bottom = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        fade_bottom.add_css_class("lyrics-fade-bottom");
+        fade_bottom.set_size_request(-1, 20);
+        fade_bottom.set_valign(gtk4::Align::End);
+        fade_bottom.set_hexpand(true);
+        fade_bottom.set_can_target(false);
+
+        let lyrics_overlay = gtk4::Overlay::new();
+        lyrics_overlay.set_vexpand(true);
+        lyrics_overlay.set_hexpand(true);
+        lyrics_overlay.set_child(Some(&lyrics_scroller));
+        lyrics_overlay.add_overlay(&fade_top);
+        lyrics_overlay.add_overlay(&fade_bottom);
 
         lyrics_page.append(&lyrics_header);
-        lyrics_page.append(&lyrics_anim_stack);
+        lyrics_page.append(&lyrics_overlay);
 
         let right_stack = gtk4::Stack::new();
         right_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
@@ -717,10 +711,16 @@ impl MediaViews {
         right_stack.add_named(&lyrics_page, Some("lyrics"));
         right_stack.set_visible_child_name("controls");
 
+        let lyric_needs_snap = Rc::new(Cell::new(true));
         {
             let rs = right_stack.clone();
+            let snap_flag = lyric_needs_snap.clone();
             lyrics_btn.connect_toggled(move |tb| {
-                rs.set_visible_child_name(if tb.is_active() { "lyrics" } else { "controls" });
+                let active = tb.is_active();
+                if active {
+                    snap_flag.set(true);
+                }
+                rs.set_visible_child_name(if active { "lyrics" } else { "controls" });
             });
         }
         {
@@ -844,10 +844,13 @@ impl MediaViews {
             next_btn,
             lyrics_btn,
             right_stack,
-            lyrics_anim_stack,
-            lyric_slots: [slot_a, slot_b],
-            lyric_slot_idx: Cell::new(0),
-            last_lyric_render: RefCell::new((None, String::new())),
+            lyrics_scroller,
+            lyrics_list,
+            lyric_labels: RefCell::new(Vec::new()),
+            lyric_active_idx: Cell::new(None),
+            lyric_rendered_sig: RefCell::new(String::new()),
+            lyric_scroll_anim: RefCell::new(None),
+            lyric_needs_snap,
             scrub_scale,
             pos_label,
             len_label,
@@ -948,50 +951,150 @@ impl MediaViews {
             });
         }
 
-        // Update animated 3-line lyrics view when active.
+        // Update continuous scrolling lyrics reel when active.
         if self.lyrics_btn.is_active() {
             let guard = self.lyrics_state.lock().map(|g| g.clone()).unwrap_or_default();
-            let (new_idx, p, c, n) = match &guard {
-                LyricsData::Idle => (None, "", "Play a track to load lyrics", ""),
-                LyricsData::Loading => (None, "", "Loading lyrics…", ""),
-                LyricsData::NotFound => (None, "", "No lyrics found for this track", ""),
-                LyricsData::Plain(lines) => (
-                    None,
-                    lines.first().map(String::as_str).unwrap_or(""),
-                    lines.get(1).map(String::as_str).unwrap_or(""),
-                    lines.get(2).map(String::as_str).unwrap_or(""),
-                ),
-                LyricsData::Synced(entries) => {
-                    let pos = snap.position_us;
-                    let idx = entries.iter().rposition(|(ts, _)| *ts <= pos).unwrap_or(0);
-                    let prev_txt = if idx > 0 {
-                        entries.get(idx - 1).map(|(_, s)| s.as_str()).unwrap_or("")
-                    } else {
-                        ""
-                    };
-                    let curr_txt = entries.get(idx).map(|(_, s)| s.as_str()).unwrap_or("♪");
-                    let next_txt = entries.get(idx + 1).map(|(_, s)| s.as_str()).unwrap_or("");
-                    (Some(idx), prev_txt, curr_txt, next_txt)
-                }
+            let sig = match &guard {
+                LyricsData::Idle => "idle".to_string(),
+                LyricsData::Loading => format!("loading:{}", *self.last_lyrics_key.borrow()),
+                LyricsData::NotFound => format!("notfound:{}", *self.last_lyrics_key.borrow()),
+                LyricsData::Plain(l) => format!("plain:{}:{}", *self.last_lyrics_key.borrow(), l.len()),
+                LyricsData::Synced(e) => format!("synced:{}:{}", *self.last_lyrics_key.borrow(), e.len()),
             };
 
-            let render_key = format!("{p}|{c}|{n}");
-            let mut last = self.last_lyric_render.borrow_mut();
-            if last.1 != render_key {
-                let transition = match (last.0, new_idx) {
-                    (Some(old_i), Some(new_i)) if new_i < old_i => {
-                        gtk4::StackTransitionType::SlideDown
-                    }
-                    (Some(_), Some(_)) => gtk4::StackTransitionType::SlideUp,
-                    _ => gtk4::StackTransitionType::Crossfade,
+            let mut just_populated = false;
+            if *self.lyric_rendered_sig.borrow() != sig {
+                *self.lyric_rendered_sig.borrow_mut() = sig;
+                just_populated = true;
+                self.lyric_active_idx.set(None);
+                if let Some(old) = self.lyric_scroll_anim.borrow_mut().take() {
+                    old.pause();
+                }
+
+                while let Some(child) = self.lyrics_list.first_child() {
+                    self.lyrics_list.remove(&child);
+                }
+                let mut labels = Vec::new();
+
+                let add_spacer = |list: &gtk4::Box| {
+                    let s = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+                    s.set_size_request(-1, 56);
+                    list.append(&s);
                 };
-                *last = (new_idx, render_key);
-                let next_slot = 1 - self.lyric_slot_idx.get();
-                self.lyric_slot_idx.set(next_slot);
-                self.lyric_slots[next_slot].set_lines(p, c, n);
-                self.lyrics_anim_stack.set_transition_type(transition);
-                self.lyrics_anim_stack
-                    .set_visible_child_name(if next_slot == 0 { "a" } else { "b" });
+
+                match &guard {
+                    LyricsData::Idle | LyricsData::Loading | LyricsData::NotFound => {
+                        let msg = match &guard {
+                            LyricsData::Idle => "Play a track to load lyrics",
+                            LyricsData::Loading => "Loading lyrics…",
+                            _ => "No lyrics found for this track",
+                        };
+                        let spacer_top = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+                        spacer_top.set_size_request(-1, 36);
+                        self.lyrics_list.append(&spacer_top);
+
+                        let lbl = gtk4::Label::new(Some(msg));
+                        lbl.add_css_class("lyric-line");
+                        lbl.add_css_class("active");
+                        lbl.set_halign(gtk4::Align::Start);
+                        lbl.set_xalign(0.0);
+                        lbl.set_wrap(true);
+                        self.lyrics_list.append(&lbl);
+                    }
+                    LyricsData::Plain(lines) => {
+                        let pad = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+                        pad.set_size_request(-1, 14);
+                        self.lyrics_list.append(&pad);
+                        for line in lines {
+                            let lbl = gtk4::Label::new(Some(line));
+                            lbl.add_css_class("lyric-line");
+                            lbl.add_css_class("active");
+                            lbl.set_halign(gtk4::Align::Fill);
+                            lbl.set_xalign(0.0);
+                            lbl.set_wrap(true);
+                            self.lyrics_list.append(&lbl);
+                        }
+                        let pad_b = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+                        pad_b.set_size_request(-1, 20);
+                        self.lyrics_list.append(&pad_b);
+                    }
+                    LyricsData::Synced(entries) => {
+                        add_spacer(&self.lyrics_list);
+                        for (_, text) in entries {
+                            let lbl = gtk4::Label::new(Some(text));
+                            lbl.add_css_class("lyric-line");
+                            lbl.set_halign(gtk4::Align::Fill);
+                            lbl.set_xalign(0.0);
+                            lbl.set_wrap(true);
+                            self.lyrics_list.append(&lbl);
+                            labels.push(lbl);
+                        }
+                        add_spacer(&self.lyrics_list);
+                    }
+                }
+                *self.lyric_labels.borrow_mut() = labels;
+                self.lyrics_scroller.vadjustment().set_value(0.0);
+            }
+
+            if let LyricsData::Synced(entries) = &guard {
+                let pos = snap.position_us;
+                let idx = entries.iter().rposition(|(ts, _)| *ts <= pos).unwrap_or(0);
+                let prev_idx = self.lyric_active_idx.get();
+                let needs_snap = just_populated || self.lyric_needs_snap.replace(false);
+
+                if prev_idx != Some(idx) || needs_snap {
+                    let labels = self.lyric_labels.borrow();
+                    if let Some(old_i) = prev_idx
+                        && let Some(old_lbl) = labels.get(old_i)
+                    {
+                        old_lbl.remove_css_class("active");
+                    }
+                    if let Some(new_lbl) = labels.get(idx) {
+                        new_lbl.add_css_class("active");
+                        self.lyric_active_idx.set(Some(idx));
+
+                        if needs_snap {
+                            let scroller = self.lyrics_scroller.clone();
+                            let list = self.lyrics_list.clone();
+                            let lbl = new_lbl.clone();
+                            glib::idle_add_local_once(move || {
+                                if let Some(target_y) = target_scroll_for_label(&scroller, &list, &lbl) {
+                                    scroller.vadjustment().set_value(target_y);
+                                } else {
+                                    glib::timeout_add_local_once(Duration::from_millis(40), move || {
+                                        if let Some(target_y) = target_scroll_for_label(&scroller, &list, &lbl) {
+                                            scroller.vadjustment().set_value(target_y);
+                                        }
+                                    });
+                                }
+                            });
+                        } else if let Some(target_y) =
+                            target_scroll_for_label(&self.lyrics_scroller, &self.lyrics_list, new_lbl)
+                        {
+                            let vadj = self.lyrics_scroller.vadjustment();
+                            let from_y = vadj.value();
+                            if (target_y - from_y).abs() > 0.5 {
+                                let vadj_cb = vadj.clone();
+                                let target = adw::CallbackAnimationTarget::new(move |val| {
+                                    vadj_cb.set_value(val);
+                                });
+                                let anim = adw::TimedAnimation::new(
+                                    &self.lyrics_scroller,
+                                    from_y,
+                                    target_y,
+                                    340,
+                                    target,
+                                );
+                                anim.set_easing(adw::Easing::EaseOutCubic);
+                                let old = self.lyric_scroll_anim.borrow_mut().replace(anim.clone());
+                                if let Some(prev_anim) = old {
+                                    prev_anim.pause();
+                                }
+                                anim.play();
+                            }
+                        }
+                    }
+                }
             }
         }
 
