@@ -320,11 +320,12 @@ impl TimerViews {
                 if dx.abs() < 0.005 {
                     return glib::Propagation::Proceed;
                 }
-                const STEP: f64 = 0.28;
+                const STEP: f64 = 1.4;
                 let total = accum.get() + dx;
                 let steps = (total / STEP).trunc() as i64;
                 if steps != 0 {
                     accum.set(total - (steps as f64) * STEP);
+                    let steps = steps.clamp(-2, 2);
                     {
                         let mut st = v.state.borrow_mut();
                         let next = (st.remaining_secs as i64 + steps).clamp(0, 99 * 60) as u64;
