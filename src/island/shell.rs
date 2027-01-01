@@ -406,7 +406,6 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let pill = pill.clone();
         let expanded_clip = expanded_clip.clone();
         let expanded_box = expanded_box.clone();
-        let scroll_fade = scroll_fade.clone();
         let left_ear = left_ear.clone();
         let right_ear = right_ear.clone();
         let header_actions = header_actions.clone();
