@@ -38,6 +38,7 @@ struct SharedState {
     smart_ctx: SmartContext,
     current_width: f64,
     current_height: f64,
+    target_width: f64,
     open_timer: Option<glib::SourceId>,
     close_timer: Option<glib::SourceId>,
     morph_anim: Option<adw::TimedAnimation>,
@@ -120,6 +121,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         smart_ctx: SmartContext::default(),
         current_width: initial_w as f64,
         current_height: initial_h as f64,
+        target_width: initial_w as f64,
         open_timer: None,
         close_timer: None,
         morph_anim: None,
@@ -433,11 +435,15 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         Rc::new(move |next_state: IslandState| {
             let (from_w, from_h, to_w, to_h, open_mod) = {
                 let mut st = shared.borrow_mut();
-                if st.island_state == next_state {
+                let (tw, th) = st.target_dimensions(next_state);
+                if st.island_state == next_state
+                    && (st.target_width - tw).abs() < 0.5
+                    && (st.current_height - th).abs() < 0.5
+                {
                     return;
                 }
                 st.island_state = next_state;
-                let (tw, th) = st.target_dimensions(next_state);
+                st.target_width = tw;
                 let open_mod = if next_state == IslandState::Expanded {
                     let m = st.smart_ctx.resolve_open_module(&st.config);
                     st.active_module = m;
@@ -688,7 +694,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 st.smart_ctx.fullscreen_active = is_fullscreen;
                 if st.island_state != IslandState::Expanded {
                     let rest = st.smart_ctx.resting_state(&st.config);
-                    if rest != st.island_state {
+                    let (tw, _) = st.target_dimensions(rest);
+                    if rest != st.island_state || (st.target_width - tw).abs() > 0.5 {
                         Some(rest)
                     } else {
                         None
