@@ -663,7 +663,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             // Update MPRIS/media every 3rd tick (~240ms) to stay lightweight.
             let (media_playing, timer_on, shelf_items) = if count % 3 == 1 {
                 let snap = media_backend.snapshot();
-                media_views.apply_snapshot(&snap);
+                media_views.apply_snapshot(&snap, hud_views.current_volume());
                 audio_viz.set_active(snap.playing && !is_fullscreen);
                 (snap.playing, timer_views.is_running(), shelf_views.has_items())
             } else {

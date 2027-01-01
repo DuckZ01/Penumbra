@@ -42,6 +42,8 @@ pub struct HudViews {
     right_bar: gtk4::DrawingArea,
     pct_label: gtk4::Label,
     state: Arc<Mutex<HudInternal>>,
+    /// Latest system (volume 0..=1, muted) updated event-driven off the UI thread.
+    latest_vol: Arc<Mutex<Option<(f64, bool)>>>,
     /// (kind, target_frac, display_frac, muted)
     draw_state: Arc<Mutex<(HudKind, f64, f64, bool)>>,
 }
@@ -54,11 +56,13 @@ impl HudViews {
             muted: false,
             last_change: None,
         }));
+        let latest_vol = Arc::new(Mutex::new(None));
         let draw_state = Arc::new(Mutex::new((HudKind::Volume, 0.0f64, 0.0f64, false)));
 
         {
             let state_bg = state.clone();
-            thread::spawn(move || hud_watcher(state_bg));
+            let vol_bg = latest_vol.clone();
+            thread::spawn(move || hud_watcher(state_bg, vol_bg));
         }
 
         // Crossfading icon stack + label ("Volume" / "Muted" / "Brightness") on the left ear.
@@ -185,8 +189,13 @@ impl HudViews {
             right_bar,
             pct_label,
             state,
+            latest_vol,
             draw_state,
         }
+    }
+
+    pub fn current_volume(&self) -> Option<(f64, bool)> {
+        self.latest_vol.lock().ok().and_then(|g| *g)
     }
 
     pub fn snapshot(&self) -> HudSnapshot {
@@ -243,12 +252,19 @@ impl HudViews {
     }
 }
 
-fn hud_watcher(state: Arc<Mutex<HudInternal>>) {
+fn hud_watcher(
+    state: Arc<Mutex<HudInternal>>,
+    latest_vol: Arc<Mutex<Option<(f64, bool)>>>,
+) {
     // 1. Event-driven Volume watcher via `pactl subscribe` (0% idle CPU, zero polling forks).
     {
         let state_vol = state.clone();
+        let latest_vol_bg = latest_vol.clone();
         thread::spawn(move || {
             let mut last_vol = read_volume();
+            if let Ok(mut g) = latest_vol_bg.lock() {
+                *g = last_vol;
+            }
             loop {
                 let Ok(mut child) = Command::new("pactl")
                     .arg("subscribe")
@@ -259,6 +275,9 @@ fn hud_watcher(state: Arc<Mutex<HudInternal>>) {
                     // Fallback if pactl is unavailable.
                     thread::sleep(Duration::from_millis(250));
                     if let Some((vol, muted)) = read_volume() {
+                        if let Ok(mut g) = latest_vol_bg.lock() {
+                            *g = Some((vol, muted));
+                        }
                         let changed = match last_vol {
                             Some((pv, pm)) => (vol - pv).abs() > 0.004 || muted != pm,
                             None => false,
@@ -276,6 +295,9 @@ fn hud_watcher(state: Arc<Mutex<HudInternal>>) {
                     for line in reader.lines().map_while(Result::ok) {
                         if line.contains("on sink") || line.contains("on server") {
                             if let Some((vol, muted)) = read_volume() {
+                                if let Ok(mut g) = latest_vol_bg.lock() {
+                                    *g = Some((vol, muted));
+                                }
                                 let changed = match last_vol {
                                     Some((pv, pm)) => (vol - pv).abs() > 0.004 || muted != pm,
                                     None => false,

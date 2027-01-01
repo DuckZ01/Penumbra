@@ -32,7 +32,7 @@ window.penumbra-window *:drop(active) {
     border-bottom-left-radius: 24px;
     border-bottom-right-radius: 24px;
     border: none;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 4px 12px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 10px 22px rgba(0, 0, 0, 0.68);
 }
 
 /* Top notch-flanking strip */

@@ -481,20 +481,6 @@ fn parse_lrc(raw: &str) -> Vec<(i64, String)> {
     out
 }
 
-fn read_system_volume() -> Option<(f64, bool)> {
-    let out = Command::new("wpctl")
-        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let muted = text.contains("MUTED");
-    let vol: f64 = text.split_whitespace().nth(1)?.parse().ok()?;
-    Some((vol.clamp(0.0, 1.0), muted))
-}
-
 fn format_time(us: i64) -> String {
     let total_secs = (us / 1_000_000).max(0);
     let mins = total_secs / 60;
@@ -964,11 +950,9 @@ impl MediaViews {
         self.right_col.set_spacing(spacing);
     }
 
-    pub fn apply_snapshot(&self, snap: &MediaSnapshot) {
-        // Keep system volume bar in sync ONLY while the Media page is visible (zero idle forks).
-        if self.page.is_mapped()
-            && let Some((vol, muted)) = read_system_volume()
-        {
+    pub fn apply_snapshot(&self, snap: &MediaSnapshot, sys_vol: Option<(f64, bool)>) {
+        // Keep system volume bar in sync using HudViews' off-thread cached volume (zero UI blocking).
+        if let Some((vol, muted)) = sys_vol {
             let pct = if muted {
                 0.0
             } else {
