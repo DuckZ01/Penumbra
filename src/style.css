@@ -905,7 +905,10 @@ button.seg-btn.seg-track-btn:hover {
     background: rgba(255, 255, 255, 0.06);
 }
 
-button.seg-btn:checked {
+button.seg-btn:checked,
+button.seg-btn:checked:hover,
+button.seg-btn.seg-track-btn:checked,
+button.seg-btn.seg-track-btn:checked:hover {
     background: @penumbra_accent;
     color: @penumbra_accent_fg;
 }
