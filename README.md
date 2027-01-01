@@ -25,17 +25,30 @@ Requires `zwlr_layer_shell_v1` via `gtk4-layer-shell`:
 
 ## Build & Install
 
-Dependencies (Arch Linux / Aurora Silicon):
+1. Install dependencies (Arch Linux / Aurora Silicon):
 
 ```bash
-sudo pacman -S gtk4 libadwaita gtk4-layer-shell pipewire wireplumber gstreamer gst-plugins-base gst-plugins-good wl-clipboard ffmpeg libarchive
+sudo pacman -S rust gtk4 libadwaita gtk4-layer-shell pipewire wireplumber gstreamer gst-plugins-base gst-plugins-good wl-clipboard ffmpeg libarchive
 ```
 
-Build and install:
+2. Clone the repository:
+
+```bash
+git clone https://github.com/DuckZ01/Penumbra.git
+cd Penumbra
+```
+
+3. Build and install to `~/.local/bin`:
 
 ```bash
 cargo build --release
 install -Dm755 target/release/penumbra ~/.local/bin/penumbra
+```
+
+4. Run it:
+
+```bash
+penumbra
 ```
 
 ## Configuration
