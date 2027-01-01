@@ -891,8 +891,8 @@ fn build_menu_page(
         (ModuleId::Timer, "preferences-system-time-symbolic", "Timer", 0, 1),
         (ModuleId::Camera, "camera-web-symbolic", "Camera", 1, 1),
         (ModuleId::Notes, "document-edit-symbolic", "Notes", 0, 2),
-        (ModuleId::Clipboard, "edit-paste-symbolic", "Clipboard", 1, 2),
-        (ModuleId::Checklist, "object-select-symbolic", "Checklist", 0, 3),
+        (ModuleId::Checklist, "object-select-symbolic", "Checklist", 1, 2),
+        (ModuleId::Clipboard, "edit-paste-symbolic", "Clipboard", 0, 3),
         (ModuleId::ColorPicker, "color-select-symbolic", "Color Picker", 1, 3),
     ];
 
@@ -1060,8 +1060,8 @@ fn build_settings_page(
         (ModuleId::Timer, "Timer"),
         (ModuleId::Camera, "Camera"),
         (ModuleId::Notes, "Notes"),
-        (ModuleId::Clipboard, "Clip"),
         (ModuleId::Checklist, "Tasks"),
+        (ModuleId::Clipboard, "Clip"),
         (ModuleId::ColorPicker, "Color"),
     ]
     .into_iter()

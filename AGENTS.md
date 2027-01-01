@@ -49,7 +49,7 @@ Penumbra sits flush with the physical MacBook notch cutout (and degrades cleanly
 - **Checklist (`src/modules/checklist.rs`)**:
   - Persistent daily task list (`~/.config/penumbra/checklist.toml`) with quick-add input (`KeyboardMode::OnDemand`), custom circular accent checkboxes, strikethrough done state, per-row delete, and `Clear Done`.
 - **Color Picker (`src/modules/colorpicker.rs`)**:
-  - Native Wayland screen eyedropper via `niri msg pick-color`, auto-copies picked HEX (`wl-copy`), displays a large live preview swatch + one-click `HEX` / `RGB` / `HSL` copy buttons + persisted 8-color recent palette (`~/.config/penumbra/colors.toml`).
+  - Native Wayland screen eyedropper via `niri msg pick-color`: clicking **Pick** retracts the island immediately, samples the pixel on a background thread, auto-copies HEX (`wl-copy`), and auto-expands straight back onto Color Picker (staying open until hovered and exited). Displays a large live preview swatch + one-click `HEX` / `RGB` / `HSL` copy buttons + persisted 8-color recent palette (`~/.config/penumbra/colors.toml`).
 - **Apps Menu & Settings (`src/island/shell.rs`)**:
   - Apps Menu: 2×4 grid of borderless `#141414` tiles (`#1f1f1f` hover, `13px` radius).
   - Settings: lives inside its own internal `ScrolledWindow` + `24px` bottom fade overlay (`scroll-fade-bottom`) so crossfades to/from Settings match every other tab cleanly. Open size sliders enforce safe minimums (`455..=520` width, `215..=300` height). Persists live to `~/.config/penumbra/config.toml` across 4 `#0d0d0d` cards + Quit / Reset Settings footer.
@@ -75,12 +75,14 @@ src/
 ├── modules/
 │   ├── audio.rs       # Unbuffered 48kHz PipeWire monitor (`stdbuf -o0 pw-cat`) + vsync Goertzel visualizer
 │   ├── camera.rs      # V4L2/GStreamer mirrored preview (`apple-isp`) + error fallback
+│   ├── checklist.rs   # Persistent task list (`~/.config/penumbra/checklist.toml`)
 │   ├── clipboard.rs   # `wl-paste --watch` history + `wl-copy`
+│   ├── colorpicker.rs # Native `niri msg pick-color` eyedropper + HEX/RGB/HSL + recent palette
 │   ├── hud.rs         # Event-driven Volume (`pactl subscribe` + `wpctl`) + sysfs Brightness HUD
-│   ├── media.rs       # MPRIS D-Bus worker (`zbus`), album art, volume bar, trackpad swipe, scrolling click-to-seek Lyrics
+│   ├── media.rs       # MPRIS D-Bus worker (`zbus`), multi-player switcher, album art, volume bar, trackpad swipe, scrolling click-to-seek Lyrics
 │   ├── notes.rs       # Debounced auto-saved scratchpad (`~/.config/penumbra/notes.txt`)
-│   ├── shelf.rs       # Wayland DND in/out + inline Copy Path / Zip / Image Convert actions
-│   └── timer.rs       # Countdown Timer + Stopwatch with laps + Live Activity readout
+│   ├── shelf.rs       # Wayland DND in/out + Paste from clipboard + inline Copy Path / Zip / Image Convert actions
+│   └── timer.rs       # Countdown Timer (with horizontal scroll seconds + PipeWire chime) + Stopwatch with Splits + Live Activity readout
 └── style.css          # OLED black pill styling using @penumbra_accent / @penumbra_accent_fg
 ```
 

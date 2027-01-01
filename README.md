@@ -40,10 +40,12 @@ install -Dm755 target/release/penumbra ~/.local/bin/penumbra
 
 ## Configuration
 
-Managed in-app via the Settings panel and persisted to:
+Managed in-app via the Settings panel and persisted to `~/.config/penumbra/`:
 
-- `~/.config/penumbra/config.toml`
-- `~/.config/penumbra/notes.txt`
+- `config.toml` — settings & notch geometry
+- `notes.txt` — auto-saved scratchpad
+- `checklist.toml` — saved tasks
+- `colors.toml` — recent color picker swatches
 
 ## License
 
