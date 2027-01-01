@@ -5,14 +5,7 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ClockMode {
-    Timer,
-    Stopwatch,
-}
-
 struct TimerState {
-    mode: ClockMode,
     // Countdown timer state
     total_secs: u64,
     remaining_secs: u64,
@@ -21,7 +14,7 @@ struct TimerState {
     // Stopwatch state
     sw_accum_ms: u64,
     sw_started_at: Option<Instant>,
-    sw_laps: Vec<u64>,
+    sw_splits: Vec<u64>,
 }
 
 impl TimerState {
@@ -43,27 +36,26 @@ pub struct TimerViews {
     pub page: gtk4::Box,
     pub ear_label: gtk4::Label,
     state: Rc<RefCell<TimerState>>,
-    readout: gtk4::Label,
-    progress: gtk4::ProgressBar,
-    left_steps: gtk4::Box,
-    right_steps: gtk4::Box,
-    presets_row: gtk4::Box,
-    laps_label: gtk4::Label,
-    start_btn: gtk4::Button,
-    split_btn: gtk4::Button,
+    mode_stack: gtk4::Stack,
+    timer_readout: gtk4::Label,
+    timer_progress: gtk4::ProgressBar,
+    timer_start_btn: gtk4::Button,
+    sw_readout: gtk4::Label,
+    sw_splits_label: gtk4::Label,
+    sw_start_btn: gtk4::Button,
+    sw_split_btn: gtk4::Button,
 }
 
 impl TimerViews {
     pub fn build() -> Self {
         let state = Rc::new(RefCell::new(TimerState {
-            mode: ClockMode::Timer,
             total_secs: 0,
             remaining_secs: 0,
             timer_running: false,
             timer_finished: false,
             sw_accum_ms: 0,
             sw_started_at: None,
-            sw_laps: Vec::new(),
+            sw_splits: Vec::new(),
         }));
 
         let page = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
@@ -88,12 +80,16 @@ impl TimerViews {
         mode_row.append(&timer_tab_btn);
         mode_row.append(&sw_tab_btn);
 
-        // Row 1: Full-width hero card with (-10m -1m | readout | +1m +10m) + bottom progress bar.
-        let hero = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-        hero.add_css_class("timer-hero");
-        hero.set_hexpand(true);
-        hero.set_vexpand(true);
-        hero.set_valign(gtk4::Align::Fill);
+        // --- Page 1: Countdown Timer ---
+        let timer_page = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        timer_page.set_hexpand(true);
+        timer_page.set_vexpand(true);
+
+        let timer_hero = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        timer_hero.add_css_class("timer-hero");
+        timer_hero.set_hexpand(true);
+        timer_hero.set_vexpand(true);
+        timer_hero.set_valign(gtk4::Align::Fill);
 
         let hero_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         hero_row.set_hexpand(true);
@@ -102,89 +98,127 @@ impl TimerViews {
 
         let left_steps = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
         left_steps.set_valign(gtk4::Align::Center);
-
         let minus10_btn = gtk4::Button::with_label("-10m");
         minus10_btn.add_css_class("timer-step-btn");
-
         let minus1_btn = gtk4::Button::with_label("-1m");
         minus1_btn.add_css_class("timer-step-btn");
-
         left_steps.append(&minus10_btn);
         left_steps.append(&minus1_btn);
 
-        let readout = gtk4::Label::new(Some("00:00"));
-        readout.add_css_class("timer-readout");
-        readout.set_hexpand(true);
-        readout.set_halign(gtk4::Align::Center);
-        readout.set_valign(gtk4::Align::Center);
+        let timer_readout = gtk4::Label::new(Some("00:00"));
+        timer_readout.add_css_class("timer-readout");
+        timer_readout.set_hexpand(true);
+        timer_readout.set_halign(gtk4::Align::Center);
+        timer_readout.set_valign(gtk4::Align::Center);
 
         let right_steps = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
         right_steps.set_valign(gtk4::Align::Center);
-
         let plus1_btn = gtk4::Button::with_label("+1m");
         plus1_btn.add_css_class("timer-step-btn");
-
         let plus10_btn = gtk4::Button::with_label("+10m");
         plus10_btn.add_css_class("timer-step-btn");
-
         right_steps.append(&plus1_btn);
         right_steps.append(&plus10_btn);
 
         hero_row.append(&left_steps);
-        hero_row.append(&readout);
+        hero_row.append(&timer_readout);
         hero_row.append(&right_steps);
 
-        let progress = gtk4::ProgressBar::new();
-        progress.add_css_class("timer-progress");
-        progress.set_fraction(0.0);
-        progress.set_hexpand(true);
+        let timer_progress = gtk4::ProgressBar::new();
+        timer_progress.add_css_class("timer-progress");
+        timer_progress.set_fraction(0.0);
+        timer_progress.set_hexpand(true);
 
-        let laps_label = gtk4::Label::new(None);
-        laps_label.add_css_class("timer-laps-label");
-        laps_label.set_hexpand(true);
-        laps_label.set_halign(gtk4::Align::Center);
-        laps_label.set_ellipsize(gtk4::pango::EllipsizeMode::Start);
-        laps_label.set_visible(false);
+        timer_hero.append(&hero_row);
+        timer_hero.append(&timer_progress);
 
-        hero.append(&hero_row);
-        hero.append(&progress);
-        hero.append(&laps_label);
-
-        // Row 2: Presets strip (Timer mode only; hidden in Stopwatch mode so hero fills as one big card).
         let presets_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         presets_row.set_homogeneous(true);
         presets_row.set_hexpand(true);
         presets_row.set_vexpand(true);
 
-        // Row 3: Full-width action bar (Start/Pause + optional Split + Reset).
-        let actions_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-        actions_row.set_hexpand(true);
-        actions_row.set_vexpand(true);
+        let timer_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        timer_actions.set_hexpand(true);
+        timer_actions.set_vexpand(true);
 
-        let start_btn = gtk4::Button::with_label("Start");
-        start_btn.add_css_class("timer-start-btn");
-        start_btn.set_hexpand(true);
-        start_btn.set_vexpand(true);
-        start_btn.set_sensitive(false);
+        let timer_start_btn = gtk4::Button::with_label("Start");
+        timer_start_btn.add_css_class("timer-start-btn");
+        timer_start_btn.set_hexpand(true);
+        timer_start_btn.set_vexpand(true);
+        timer_start_btn.set_sensitive(false);
 
-        let split_btn = gtk4::Button::with_label("Split");
-        split_btn.add_css_class("timer-reset-btn");
-        split_btn.set_vexpand(true);
-        split_btn.set_visible(false);
-        split_btn.set_sensitive(false);
+        let timer_reset_btn = gtk4::Button::with_label("Reset");
+        timer_reset_btn.add_css_class("timer-reset-btn");
+        timer_reset_btn.set_vexpand(true);
 
-        let reset_btn = gtk4::Button::with_label("Reset");
-        reset_btn.add_css_class("timer-reset-btn");
-        reset_btn.set_vexpand(true);
+        timer_actions.append(&timer_start_btn);
+        timer_actions.append(&timer_reset_btn);
 
-        actions_row.append(&start_btn);
-        actions_row.append(&split_btn);
-        actions_row.append(&reset_btn);
+        timer_page.append(&timer_hero);
+        timer_page.append(&presets_row);
+        timer_page.append(&timer_actions);
+
+        // --- Page 2: Stopwatch (one big unified hero card + Start / Split / Reset) ---
+        let sw_page = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        sw_page.set_hexpand(true);
+        sw_page.set_vexpand(true);
+
+        let sw_hero = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        sw_hero.add_css_class("timer-hero");
+        sw_hero.set_hexpand(true);
+        sw_hero.set_vexpand(true);
+        sw_hero.set_valign(gtk4::Align::Fill);
+
+        let sw_readout = gtk4::Label::new(Some("00:00.0"));
+        sw_readout.add_css_class("timer-readout");
+        sw_readout.set_hexpand(true);
+        sw_readout.set_vexpand(true);
+        sw_readout.set_halign(gtk4::Align::Center);
+        sw_readout.set_valign(gtk4::Align::Center);
+
+        let sw_splits_label = gtk4::Label::new(None);
+        sw_splits_label.add_css_class("timer-laps-label");
+        sw_splits_label.set_hexpand(true);
+        sw_splits_label.set_halign(gtk4::Align::Center);
+        sw_splits_label.set_ellipsize(gtk4::pango::EllipsizeMode::Start);
+        sw_splits_label.set_visible(false);
+
+        sw_hero.append(&sw_readout);
+        sw_hero.append(&sw_splits_label);
+
+        let sw_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        sw_actions.set_hexpand(true);
+
+        let sw_start_btn = gtk4::Button::with_label("Start");
+        sw_start_btn.add_css_class("timer-start-btn");
+        sw_start_btn.set_hexpand(true);
+
+        let sw_split_btn = gtk4::Button::with_label("Split");
+        sw_split_btn.add_css_class("timer-reset-btn");
+        sw_split_btn.set_sensitive(false);
+
+        let sw_reset_btn = gtk4::Button::with_label("Reset");
+        sw_reset_btn.add_css_class("timer-reset-btn");
+
+        sw_actions.append(&sw_start_btn);
+        sw_actions.append(&sw_split_btn);
+        sw_actions.append(&sw_reset_btn);
+
+        sw_page.append(&sw_hero);
+        sw_page.append(&sw_actions);
+
+        // Smooth Crossfade stack between Timer and Stopwatch.
+        let mode_stack = gtk4::Stack::new();
+        mode_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+        mode_stack.set_transition_duration(140);
+        mode_stack.set_hexpand(true);
+        mode_stack.set_vexpand(true);
+        mode_stack.add_named(&timer_page, Some("timer"));
+        mode_stack.add_named(&sw_page, Some("stopwatch"));
+        mode_stack.set_visible_child_name("timer");
 
         page.append(&mode_row);
-        page.append(&hero);
-        page.append(&presets_row);
-        page.append(&actions_row);
+        page.append(&mode_stack);
 
         let ear_label = gtk4::Label::new(Some("00:00"));
         ear_label.add_css_class("ear-timer");
@@ -194,14 +228,14 @@ impl TimerViews {
             page,
             ear_label,
             state,
-            readout,
-            progress,
-            left_steps,
-            right_steps,
-            presets_row: presets_row.clone(),
-            laps_label,
-            start_btn: start_btn.clone(),
-            split_btn: split_btn.clone(),
+            mode_stack,
+            timer_readout,
+            timer_progress,
+            timer_start_btn: timer_start_btn.clone(),
+            sw_readout,
+            sw_splits_label,
+            sw_start_btn: sw_start_btn.clone(),
+            sw_split_btn: sw_split_btn.clone(),
         };
 
         // Wire mode toggle buttons.
@@ -209,8 +243,7 @@ impl TimerViews {
             let v = views.clone();
             timer_tab_btn.connect_toggled(move |tb| {
                 if tb.is_active() {
-                    v.state.borrow_mut().mode = ClockMode::Timer;
-                    v.sync_ui();
+                    v.mode_stack.set_visible_child_name("timer");
                 }
             });
         }
@@ -218,8 +251,7 @@ impl TimerViews {
             let v = views.clone();
             sw_tab_btn.connect_toggled(move |tb| {
                 if tb.is_active() {
-                    v.state.borrow_mut().mode = ClockMode::Stopwatch;
-                    v.sync_ui();
+                    v.mode_stack.set_visible_child_name("stopwatch");
                 }
             });
         }
@@ -274,73 +306,77 @@ impl TimerViews {
             });
         }
 
-        // Start / Pause button (handles both Timer and Stopwatch).
+        // Timer Start / Pause & Reset.
         {
             let v = views.clone();
-            start_btn.connect_clicked(move |_| {
+            timer_start_btn.connect_clicked(move |_| {
                 {
                     let mut st = v.state.borrow_mut();
-                    match st.mode {
-                        ClockMode::Timer => {
-                            if st.remaining_secs == 0 {
-                                return;
-                            }
-                            if st.total_secs < st.remaining_secs {
-                                st.total_secs = st.remaining_secs;
-                            }
-                            st.timer_running = !st.timer_running;
-                            st.timer_finished = false;
-                        }
-                        ClockMode::Stopwatch => {
-                            if let Some(started) = st.sw_started_at.take() {
-                                st.sw_accum_ms += started.elapsed().as_millis() as u64;
-                            } else {
-                                st.sw_started_at = Some(Instant::now());
-                            }
-                        }
+                    if st.remaining_secs == 0 {
+                        return;
                     }
+                    if st.total_secs < st.remaining_secs {
+                        st.total_secs = st.remaining_secs;
+                    }
+                    st.timer_running = !st.timer_running;
+                    st.timer_finished = false;
+                }
+                v.sync_ui();
+            });
+        }
+        {
+            let v = views.clone();
+            timer_reset_btn.connect_clicked(move |_| {
+                {
+                    let mut st = v.state.borrow_mut();
+                    st.timer_running = false;
+                    st.timer_finished = false;
+                    st.total_secs = 0;
+                    st.remaining_secs = 0;
                 }
                 v.sync_ui();
             });
         }
 
-        // Split button (Stopwatch mode).
+        // Stopwatch Start / Pause, Split, & Reset.
         {
             let v = views.clone();
-            split_btn.connect_clicked(move |_| {
+            sw_start_btn.connect_clicked(move |_| {
+                {
+                    let mut st = v.state.borrow_mut();
+                    if let Some(started) = st.sw_started_at.take() {
+                        st.sw_accum_ms += started.elapsed().as_millis() as u64;
+                    } else {
+                        st.sw_started_at = Some(Instant::now());
+                    }
+                }
+                v.sync_ui();
+            });
+        }
+        {
+            let v = views.clone();
+            sw_split_btn.connect_clicked(move |_| {
                 {
                     let mut st = v.state.borrow_mut();
                     if st.sw_running() {
                         let ms = st.sw_elapsed_ms();
-                        st.sw_laps.push(ms);
-                        if st.sw_laps.len() > 20 {
-                            st.sw_laps.remove(0);
+                        st.sw_splits.push(ms);
+                        if st.sw_splits.len() > 20 {
+                            st.sw_splits.remove(0);
                         }
                     }
                 }
                 v.sync_ui();
             });
         }
-
-        // Reset button (resets active mode).
         {
             let v = views.clone();
-            reset_btn.connect_clicked(move |_| {
+            sw_reset_btn.connect_clicked(move |_| {
                 {
                     let mut st = v.state.borrow_mut();
-                    match st.mode {
-                        ClockMode::Timer => {
-                            st.timer_running = false;
-                            st.timer_finished = false;
-                            st.total_secs = 0;
-                            st.remaining_secs = 0;
-                        }
-                        ClockMode::Stopwatch => {
-                            st.sw_accum_ms = 0;
-                            st.sw_started_at = None;
-                            st.sw_laps.clear();
-                        }
-                    }
+                    st.sw_accum_ms = 0;
+                    st.sw_started_at = None;
+                    st.sw_splits.clear();
                 }
                 v.sync_ui();
             });
@@ -412,70 +448,47 @@ impl TimerViews {
         };
         self.ear_label.set_text(&ear_text);
 
-        match st.mode {
-            ClockMode::Timer => {
-                self.left_steps.set_visible(true);
-                self.right_steps.set_visible(true);
-                self.progress.set_visible(true);
-                self.presets_row.set_visible(true);
-                self.laps_label.set_visible(false);
-                self.split_btn.set_visible(false);
+        // Sync Timer page.
+        let timer_text = if st.timer_finished {
+            "Done!".to_string()
+        } else {
+            format_mmss(st.remaining_secs)
+        };
+        self.timer_readout.set_text(&timer_text);
+        if st.timer_finished {
+            self.timer_readout.add_css_class("done");
+        } else {
+            self.timer_readout.remove_css_class("done");
+        }
+        self.timer_start_btn
+            .set_label(if st.timer_running { "Pause" } else { "Start" });
+        self.timer_start_btn.set_sensitive(st.remaining_secs > 0);
+        let frac = if st.total_secs > 0 {
+            (st.remaining_secs as f64 / st.total_secs as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.timer_progress.set_fraction(frac);
 
-                let text = if st.timer_finished {
-                    "Done!".to_string()
-                } else {
-                    format_mmss(st.remaining_secs)
-                };
-                self.readout.set_text(&text);
-
-                if st.timer_finished {
-                    self.readout.add_css_class("done");
-                } else {
-                    self.readout.remove_css_class("done");
-                }
-
-                self.start_btn
-                    .set_label(if st.timer_running { "Pause" } else { "Start" });
-                self.start_btn.set_sensitive(st.remaining_secs > 0);
-
-                let frac = if st.total_secs > 0 {
-                    (st.remaining_secs as f64 / st.total_secs as f64).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                self.progress.set_fraction(frac);
-            }
-            ClockMode::Stopwatch => {
-                self.left_steps.set_visible(false);
-                self.right_steps.set_visible(false);
-                self.progress.set_visible(false);
-                self.presets_row.set_visible(false);
-                self.split_btn.set_visible(true);
-                self.split_btn.set_sensitive(st.sw_running());
-                self.readout.remove_css_class("done");
-
-                let ms = st.sw_elapsed_ms();
-                self.readout.set_text(&format_mmss_tenth(ms));
-
-                self.start_btn
-                    .set_label(if st.sw_running() { "Pause" } else { "Start" });
-                self.start_btn.set_sensitive(true);
-
-                if st.sw_laps.is_empty() {
-                    self.laps_label.set_visible(false);
-                } else {
-                    let start_idx = st.sw_laps.len().saturating_sub(3);
-                    let parts: Vec<String> = st.sw_laps[start_idx..]
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &lap_ms)| {
-                            format!("S{} {}", start_idx + i + 1, format_mmss_tenth(lap_ms))
-                        })
-                        .collect();
-                    self.laps_label.set_text(&parts.join("   •   "));
-                    self.laps_label.set_visible(true);
-                }
-            }
+        // Sync Stopwatch page.
+        let ms = st.sw_elapsed_ms();
+        self.sw_readout.set_text(&format_mmss_tenth(ms));
+        self.sw_start_btn
+            .set_label(if st.sw_running() { "Pause" } else { "Start" });
+        self.sw_split_btn.set_sensitive(st.sw_running());
+        if st.sw_splits.is_empty() {
+            self.sw_splits_label.set_visible(false);
+        } else {
+            let start_idx = st.sw_splits.len().saturating_sub(3);
+            let parts: Vec<String> = st.sw_splits[start_idx..]
+                .iter()
+                .enumerate()
+                .map(|(i, &split_ms)| {
+                    format!("S{} {}", start_idx + i + 1, format_mmss_tenth(split_ms))
+                })
+                .collect();
+            self.sw_splits_label.set_text(&parts.join("   •   "));
+            self.sw_splits_label.set_visible(true);
         }
     }
 }
