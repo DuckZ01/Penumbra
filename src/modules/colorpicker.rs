@@ -109,9 +109,9 @@ impl ColorPickerViews {
         card.set_valign(gtk4::Align::Fill);
 
         let swatch_area = gtk4::DrawingArea::new();
-        swatch_area.set_size_request(104, 104);
-        swatch_area.set_vexpand(true);
-        swatch_area.set_valign(gtk4::Align::Fill);
+        swatch_area.set_size_request(140, 140);
+        swatch_area.set_vexpand(false);
+        swatch_area.set_valign(gtk4::Align::Center);
         {
             let cur = current.clone();
             swatch_area.set_draw_func(move |_, cr, w, h| {
@@ -128,7 +128,7 @@ impl ColorPickerViews {
             });
         }
 
-        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+        let right_col = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
         right_col.set_hexpand(true);
         right_col.set_vexpand(true);
         right_col.set_valign(gtk4::Align::Center);
@@ -185,14 +185,22 @@ impl ColorPickerViews {
         copy_row.append(&copy_rgb_btn);
         copy_row.append(&copy_hsl_btn);
 
-        // Bottom row: Recent picked swatches.
-        let recent_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 7);
+        // Bottom row: labeled Recent picked swatches.
+        let recent_section = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
+        let recent_lbl = gtk4::Label::new(Some("Recent"));
+        recent_lbl.add_css_class("shelf-hint");
+        recent_lbl.set_halign(gtk4::Align::Start);
+
+        let recent_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         recent_row.set_halign(gtk4::Align::Start);
         recent_row.set_valign(gtk4::Align::Center);
 
+        recent_section.append(&recent_lbl);
+        recent_section.append(&recent_row);
+
         right_col.append(&top_row);
         right_col.append(&copy_row);
-        right_col.append(&recent_row);
+        right_col.append(&recent_section);
 
         card.append(&swatch_area);
         card.append(&right_col);

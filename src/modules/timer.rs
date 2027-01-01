@@ -67,17 +67,20 @@ impl TimerViews {
         page.set_valign(gtk4::Align::Fill);
         page.set_halign(gtk4::Align::Fill);
 
-        // Mode switcher: Timer | Stopwatch
-        let mode_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        // Mode switcher: sleek iOS-style segmented pill track (Timer | Stopwatch).
+        let mode_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 3);
+        mode_row.add_css_class("seg-track");
         mode_row.set_homogeneous(true);
         mode_row.set_hexpand(true);
 
         let timer_tab_btn = gtk4::ToggleButton::with_label("Timer");
         timer_tab_btn.add_css_class("seg-btn");
+        timer_tab_btn.add_css_class("seg-track-btn");
         timer_tab_btn.set_active(true);
 
         let sw_tab_btn = gtk4::ToggleButton::with_label("Stopwatch");
         sw_tab_btn.add_css_class("seg-btn");
+        sw_tab_btn.add_css_class("seg-track-btn");
         sw_tab_btn.set_group(Some(&timer_tab_btn));
 
         mode_row.append(&timer_tab_btn);
@@ -195,13 +198,16 @@ impl TimerViews {
         let sw_start_btn = gtk4::Button::with_label("Start");
         sw_start_btn.add_css_class("timer-start-btn");
         sw_start_btn.set_hexpand(true);
+        sw_start_btn.set_height_request(36);
 
         let sw_split_btn = gtk4::Button::with_label("Split");
         sw_split_btn.add_css_class("timer-reset-btn");
+        sw_split_btn.set_height_request(36);
         sw_split_btn.set_sensitive(false);
 
         let sw_reset_btn = gtk4::Button::with_label("Reset");
         sw_reset_btn.add_css_class("timer-reset-btn");
+        sw_reset_btn.set_height_request(36);
 
         sw_actions.append(&sw_start_btn);
         sw_actions.append(&sw_split_btn);

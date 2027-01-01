@@ -85,9 +85,13 @@ impl ChecklistViews {
         empty_box.append(&empty_title);
         empty_box.append(&empty_sub);
 
-        // Scrollable list of tasks.
+        // Scrollable list of tasks inside a clean #0d0d0d tray card.
         let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
         list_box.set_hexpand(true);
+        list_box.set_margin_top(8);
+        list_box.set_margin_bottom(8);
+        list_box.set_margin_start(8);
+        list_box.set_margin_end(8);
 
         let scroller = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -97,6 +101,7 @@ impl ChecklistViews {
             .hexpand(true)
             .child(&list_box)
             .build();
+        scroller.add_css_class("shelf-tray");
 
         let content_stack = gtk4::Stack::new();
         content_stack.set_vexpand(true);

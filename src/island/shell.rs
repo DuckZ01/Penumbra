@@ -1002,9 +1002,10 @@ fn build_settings_page(
     media_views: &Rc<MediaViews>,
 ) -> gtk4::Box {
     let vbox = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+    vbox.set_margin_top(6);
     vbox.set_margin_start(2);
-    vbox.set_margin_end(2);
-    vbox.set_margin_bottom(22);
+    vbox.set_margin_end(8);
+    vbox.set_margin_bottom(24);
 
     let (
         model_text,
@@ -1095,8 +1096,7 @@ fn build_settings_page(
     default_lbl.add_css_class("settings-label");
     default_lbl.set_width_chars(11);
     default_lbl.set_halign(gtk4::Align::Start);
-    default_lbl.set_valign(gtk4::Align::Start);
-    default_lbl.set_margin_top(5);
+    default_lbl.set_valign(gtk4::Align::Center);
     default_row.append(&default_lbl);
     default_row.append(&seg_grid);
     card_general.append(&default_row);
@@ -1436,6 +1436,13 @@ fn build_settings_page(
         .child(&vbox)
         .build();
 
+    let scroll_fade_top = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    scroll_fade_top.add_css_class("scroll-fade-top");
+    scroll_fade_top.set_halign(gtk4::Align::Fill);
+    scroll_fade_top.set_valign(gtk4::Align::Start);
+    scroll_fade_top.set_height_request(14);
+    scroll_fade_top.set_can_target(false);
+
     let scroll_fade = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     scroll_fade.add_css_class("scroll-fade-bottom");
     scroll_fade.set_halign(gtk4::Align::Fill);
@@ -1447,6 +1454,7 @@ fn build_settings_page(
     overlay.set_vexpand(true);
     overlay.set_hexpand(true);
     overlay.set_child(Some(&scroller));
+    overlay.add_overlay(&scroll_fade_top);
     overlay.add_overlay(&scroll_fade);
 
     let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);

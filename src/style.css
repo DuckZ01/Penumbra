@@ -682,11 +682,12 @@ entry.todo-entry {
     font-size: 12px;
     box-shadow: none;
     caret-color: @penumbra_accent;
+    transition: background-color 140ms ease;
 }
 
 entry.todo-entry:focus-within {
-    outline: 1.5px solid alpha(@penumbra_accent, 0.55);
-    outline-offset: -1.5px;
+    background: #161616;
+    outline: none;
 }
 
 .todo-row {
@@ -701,13 +702,28 @@ entry.todo-entry:focus-within {
     background: #1f1f1f;
 }
 
+checkbutton.todo-check {
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    min-height: 0;
+}
+
 checkbutton.todo-check > check {
-    background: #1c1c1c;
-    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    background: transparent;
+    border: 1.5px solid rgba(255, 255, 255, 0.34);
     border-radius: 50%;
     min-width: 15px;
     min-height: 15px;
+    padding: 0;
+    margin: 0;
+    box-shadow: none;
+    -gtk-icon-size: 10px;
     transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+checkbutton.todo-check > check:hover {
+    border-color: rgba(255, 255, 255, 0.65);
 }
 
 checkbutton.todo-check > check:checked {
@@ -761,7 +777,11 @@ button.color-recent-btn {
     border-radius: 50%;
 }
 
-/* Settings: minimalist switches, sliders, segmented controls, swatches, & bottom fade */
+/* Settings: minimalist switches, sliders, segmented controls, swatches, & top/bottom fades */
+.scroll-fade-top {
+    background: linear-gradient(to bottom, #000000, rgba(0, 0, 0, 0));
+}
+
 .scroll-fade-bottom {
     background: linear-gradient(to bottom, rgba(0, 0, 0, 0), #000000);
 }
@@ -852,6 +872,12 @@ window.penumbra-window scale:not(.media-scrub) slider {
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
 }
 
+.seg-track {
+    background: #0d0d0d;
+    border-radius: 11px;
+    padding: 3px;
+}
+
 button.seg-btn {
     background: #161616;
     color: rgba(255, 255, 255, 0.72);
@@ -864,9 +890,19 @@ button.seg-btn {
     transition: background-color 140ms ease, color 140ms ease;
 }
 
+button.seg-btn.seg-track-btn {
+    background: transparent;
+    border-radius: 8px;
+    min-height: 22px;
+}
+
 button.seg-btn:hover {
     background: #222222;
     color: #ffffff;
+}
+
+button.seg-btn.seg-track-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
 }
 
 button.seg-btn:checked {

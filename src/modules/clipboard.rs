@@ -47,8 +47,12 @@ impl ClipboardViews {
         top_bar.append(&clear_btn);
         page.append(&top_bar);
 
-        let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
         list_box.set_vexpand(true);
+        list_box.set_margin_top(8);
+        list_box.set_margin_bottom(8);
+        list_box.set_margin_start(8);
+        list_box.set_margin_end(8);
 
         let scroller = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -57,6 +61,7 @@ impl ClipboardViews {
             .hexpand(true)
             .child(&list_box)
             .build();
+        scroller.add_css_class("shelf-tray");
 
         // Styled empty-state card matching File Shelf's visual language.
         let empty_card = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
