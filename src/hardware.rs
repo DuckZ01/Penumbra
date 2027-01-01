@@ -112,8 +112,8 @@ impl HardwareProfile {
     }
 }
 
-/// Background watcher that detects when the focused window on `niri` is fullscreen
-/// (its logical `window_size` fills the entire output). Gracefully stays `false` on other WMs.
+/// Background watcher that detects when the focused window is fullscreen across
+/// Wayland compositors (`niri`, `hyprland`, `sway`), staying idle on others.
 #[derive(Clone)]
 pub struct FullscreenWatcher {
     fullscreen: Arc<AtomicBool>,
@@ -125,40 +125,12 @@ impl FullscreenWatcher {
         let flag_bg = fullscreen.clone();
 
         thread::spawn(move || {
-            // Initial check on startup.
-            flag_bg.store(check_niri_fullscreen(screen_w, screen_h), Ordering::Relaxed);
-
-            loop {
-                // Event-driven stream: blocks in the kernel at 0% CPU until niri emits a window event.
-                let Ok(mut child) = Command::new("niri")
-                    .args(["msg", "-j", "event-stream"])
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                else {
-                    // Not running under niri; stay idle.
-                    thread::sleep(Duration::from_secs(10));
-                    continue;
-                };
-
-                if let Some(stdout) = child.stdout.take() {
-                    let reader = BufReader::new(stdout);
-                    for line in reader.lines().map_while(Result::ok) {
-                        if line.contains("WindowFocusChanged")
-                            || line.contains("WindowsChanged")
-                            || line.contains("WindowOpenedOrChanged")
-                            || line.contains("WindowLayoutsChanged")
-                            || line.contains("WindowClosed")
-                            || line.contains("WorkspaceActivated")
-                        {
-                            let is_fs = check_niri_fullscreen(screen_w, screen_h);
-                            flag_bg.store(is_fs, Ordering::Relaxed);
-                        }
-                    }
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                thread::sleep(Duration::from_secs(2));
+            if std::env::var_os("NIRI_SOCKET").is_some() {
+                watch_niri_fullscreen(flag_bg, screen_w, screen_h);
+            } else if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+                watch_hyprland_fullscreen(flag_bg);
+            } else if std::env::var_os("SWAYSOCK").is_some() {
+                watch_sway_fullscreen(flag_bg);
             }
         });
 
@@ -167,6 +139,97 @@ impl FullscreenWatcher {
 
     pub fn is_fullscreen(&self) -> bool {
         self.fullscreen.load(Ordering::Relaxed)
+    }
+}
+
+fn watch_niri_fullscreen(flag: Arc<AtomicBool>, screen_w: i32, screen_h: i32) {
+    flag.store(check_niri_fullscreen(screen_w, screen_h), Ordering::Relaxed);
+    loop {
+        let Ok(mut child) = Command::new("niri")
+            .args(["msg", "-j", "event-stream"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            thread::sleep(Duration::from_secs(10));
+            continue;
+        };
+
+        if let Some(stdout) = child.stdout.take() {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if line.contains("WindowFocusChanged")
+                    || line.contains("WindowsChanged")
+                    || line.contains("WindowOpenedOrChanged")
+                    || line.contains("WindowLayoutsChanged")
+                    || line.contains("WindowClosed")
+                    || line.contains("WorkspaceActivated")
+                {
+                    flag.store(check_niri_fullscreen(screen_w, screen_h), Ordering::Relaxed);
+                }
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        thread::sleep(Duration::from_secs(2));
+    }
+}
+
+fn watch_hyprland_fullscreen(flag: Arc<AtomicBool>) {
+    loop {
+        let is_fs = Command::new("hyprctl")
+            .args(["activewindow", "-j"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                let text = String::from_utf8_lossy(&o.stdout);
+                text.contains("\"fullscreen\": 1")
+                    || text.contains("\"fullscreen\": 2")
+                    || text.contains("\"fullscreen\": true")
+                    || text.contains("\"fullscreen\":1")
+                    || text.contains("\"fullscreen\":2")
+            })
+            .unwrap_or(false);
+        flag.store(is_fs, Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn watch_sway_fullscreen(flag: Arc<AtomicBool>) {
+    let check = || -> bool {
+        Command::new("swaymsg")
+            .args(["-t", "get_tree"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                let text = String::from_utf8_lossy(&o.stdout);
+                // Focused window with fullscreen_mode: 1
+                text.contains("\"focused\": true") && text.contains("\"fullscreen_mode\": 1")
+            })
+            .unwrap_or(false)
+    };
+    flag.store(check(), Ordering::Relaxed);
+    loop {
+        let Ok(mut child) = Command::new("swaymsg")
+            .args(["-m", "-t", "subscribe", "[\"window\"]"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            thread::sleep(Duration::from_secs(10));
+            continue;
+        };
+        if let Some(stdout) = child.stdout.take() {
+            let reader = BufReader::new(stdout);
+            for _ in reader.lines().map_while(Result::ok) {
+                flag.store(check(), Ordering::Relaxed);
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        thread::sleep(Duration::from_secs(2));
     }
 }
 

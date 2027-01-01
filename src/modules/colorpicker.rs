@@ -2,6 +2,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -10,6 +11,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+use zbus::blocking::{Connection, Proxy};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Rgb {
@@ -218,8 +221,8 @@ impl ColorPickerViews {
             on_pick_done: Rc::new(RefCell::new(None)),
         };
 
-        // Wire Pick button (retracts notch immediately, spawns native `niri msg pick-color`
-        // on a background thread, then re-expands directly to Color Picker once picked).
+        // Wire Pick button (retracts notch immediately, picks a pixel via niri / hyprpicker /
+        // XDG Desktop Portal on a background thread, then re-expands to Color Picker once picked).
         {
             let ch = picked_channel.clone();
             let v = views.clone();
@@ -230,7 +233,7 @@ impl ColorPickerViews {
                 }
                 let ch_bg = ch.clone();
                 thread::spawn(move || {
-                    if let Some(rgb) = run_niri_pick_color() {
+                    if let Some(rgb) = pick_screen_color() {
                         copy_to_clipboard(&rgb.hex());
                         if let Ok(mut slot) = ch_bg.lock() {
                             *slot = Some(rgb);
@@ -371,16 +374,28 @@ impl ColorPickerViews {
     }
 }
 
-fn run_niri_pick_color() -> Option<Rgb> {
-    let out = Command::new("niri")
-        .args(["msg", "pick-color"])
-        .output()
-        .ok()?;
+/// Compositor-agnostic screen color picker:
+/// 1. `niri msg pick-color` (when running on Niri)
+/// 2. `hyprpicker -n` (Hyprland / Sway / wlroots if installed)
+/// 3. XDG Desktop Portal `org.freedesktop.portal.Screenshot.PickColor` (KDE, COSMIC, Sway, etc.)
+fn pick_screen_color() -> Option<Rgb> {
+    if std::env::var_os("NIRI_SOCKET").is_some()
+        && let Some(rgb) = run_cli_picker("niri", &["msg", "pick-color"])
+    {
+        return Some(rgb);
+    }
+    if let Some(rgb) = run_cli_picker("hyprpicker", &["-n"]) {
+        return Some(rgb);
+    }
+    run_portal_pick_color()
+}
+
+fn run_cli_picker(bin: &str, args: &[&str]) -> Option<Rgb> {
+    let out = Command::new(bin).args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    // Format 1: `Hex: #rrggbb`
     for line in text.lines() {
         if let Some(pos) = line.find('#') {
             let hex = &line[pos + 1..];
@@ -396,6 +411,39 @@ fn run_niri_pick_color() -> Option<Rgb> {
         }
     }
     None
+}
+
+fn run_portal_pick_color() -> Option<Rgb> {
+    let conn = Connection::session().ok()?;
+    let proxy = Proxy::new(
+        &conn,
+        "org.freedesktop.portal.Desktop",
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.Screenshot",
+    )
+    .ok()?;
+    let options: HashMap<&str, Value<'_>> = HashMap::new();
+    let req_path: OwnedObjectPath = proxy.call("PickColor", &("", options)).ok()?;
+    let req_proxy = Proxy::new(
+        &conn,
+        "org.freedesktop.portal.Desktop",
+        req_path,
+        "org.freedesktop.portal.Request",
+    )
+    .ok()?;
+    let mut signals = req_proxy.receive_signal("Response").ok()?;
+    let msg = signals.next()?;
+    let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize().ok()?;
+    if code != 0 {
+        return None;
+    }
+    let color_val = results.get("color")?;
+    let (r, g, b): (f64, f64, f64) = color_val.try_clone().ok()?.try_into().ok()?;
+    Some(Rgb {
+        r: (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        g: (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        b: (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    })
 }
 
 fn copy_to_clipboard(text: &str) -> bool {

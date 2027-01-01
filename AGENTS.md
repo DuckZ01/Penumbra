@@ -13,7 +13,7 @@ Penumbra sits flush with the physical MacBook notch cutout (and degrades cleanly
 2. **Live Activities (`IslandState::Ambient`)**:
    - Automatically widens symmetrically left and right of the physical notch with dynamic width per activity (`+104px` media, `+128px` timer/stopwatch, `+192px` hardware HUD) and smoothly re-morphs width whenever one Live Activity hands off to another (tracked via `SharedState::target_width`).
    - Uses `10px` side padding in `.penumbra-pill.ambient .ambient-row` so icons are equidistant from left, top, and bottom edges.
-   - Automatically suppresses itself (staying in `Idle` + pausing `pw-cat`) when `FullscreenWatcher` detects a fullscreen window via `niri msg -j event-stream` (0% idle CPU).
+   - Automatically suppresses itself (staying in `Idle` + pausing `pw-cat`) when `FullscreenWatcher` detects a fullscreen window (`niri` event-stream, `hyprland`, or `sway`).
    - Priority order:
      - **Hardware HUD** (highest priority for 1.6s on change): Volume / Mute (event-driven via `pactl subscribe` + `wpctl`) or Display Brightness (zero-fork sysfs reader on `/sys/class/backlight/*`). Left ear shows a `160ms` `Crossfade` `GtkStack` icon + `Volume`/`Muted`/`Brightness` label; right ear shows a smooth 60fps interpolated bar + `%` readout. Colors: volume `#9b7bff`, muted `#ff6b6b`, brightness `#ffd166`.
      - **Media Playback**: Left ear shows a rounded `22x22` album art thumbnail (or symbolic music icon fallback); right ear shows 5 live frequency bars tinted with `@penumbra_accent`.
@@ -49,7 +49,7 @@ Penumbra sits flush with the physical MacBook notch cutout (and degrades cleanly
 - **Checklist (`src/modules/checklist.rs`)**:
   - Persistent daily task list (`~/.config/penumbra/checklist.toml`) with quick-add input (`KeyboardMode::OnDemand`), custom circular accent checkboxes, strikethrough done state, per-row delete, and `Clear Done`.
 - **Color Picker (`src/modules/colorpicker.rs`)**:
-  - Native Wayland screen eyedropper via `niri msg pick-color`: clicking **Pick** retracts the island immediately, samples the pixel on a background thread, auto-copies HEX (`wl-copy`), and auto-expands straight back onto Color Picker (staying open until hovered and exited). Displays a large live preview swatch + one-click `HEX` / `RGB` / `HSL` copy buttons + persisted 8-color recent palette (`~/.config/penumbra/colors.toml`).
+  - Compositor-agnostic Wayland screen eyedropper (`niri msg pick-color` -> `hyprpicker -n` -> XDG Desktop Portal `org.freedesktop.portal.Screenshot.PickColor` via `zbus`): clicking **Pick** retracts the island immediately, samples the pixel on a background thread, auto-copies HEX (`wl-copy`), and auto-expands straight back onto Color Picker (staying open until hovered and exited). Displays a `140x140` live preview swatch + one-click `HEX` / `RGB` / `HSL` copy buttons + persisted 8-color recent palette (`~/.config/penumbra/colors.toml`).
 - **Apps Menu & Settings (`src/island/shell.rs`)**:
   - Apps Menu: 2×4 grid of borderless `#141414` tiles (`#1f1f1f` hover, `13px` radius).
   - Settings: lives inside its own internal `ScrolledWindow` + `24px` bottom fade overlay (`scroll-fade-bottom`) so crossfades to/from Settings match every other tab cleanly. Open size sliders enforce safe minimums (`455..=520` width, `215..=300` height). Persists live to `~/.config/penumbra/config.toml` across 4 `#0d0d0d` cards + Quit / Reset Settings footer.
