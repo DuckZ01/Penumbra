@@ -233,8 +233,8 @@ fn camera_worker(
             };
 
             let dev_arg = format!("device={}", dev_path.display());
-            let spawned = Command::new("gst-launch-1.0")
-                .args([
+            let mut cmd = Command::new("gst-launch-1.0");
+            cmd.args([
                     "-q",
                     "v4l2src",
                     &dev_arg,
@@ -254,8 +254,9 @@ fn camera_worker(
                     "fd=1",
                 ])
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn();
+                .stderr(Stdio::null());
+            crate::process::die_with_parent(&mut cmd);
+            let spawned = cmd.spawn();
 
             match spawned {
                 Ok(c) => child = Some(c),

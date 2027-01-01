@@ -145,12 +145,12 @@ impl FullscreenWatcher {
 fn watch_niri_fullscreen(flag: Arc<AtomicBool>, screen_w: i32, screen_h: i32) {
     flag.store(check_niri_fullscreen(screen_w, screen_h), Ordering::Relaxed);
     loop {
-        let Ok(mut child) = Command::new("niri")
-            .args(["msg", "-j", "event-stream"])
+        let mut cmd = Command::new("niri");
+        cmd.args(["msg", "-j", "event-stream"])
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+            .stderr(Stdio::null());
+        crate::process::die_with_parent(&mut cmd);
+        let Ok(mut child) = cmd.spawn() else {
             thread::sleep(Duration::from_secs(10));
             continue;
         };
@@ -212,12 +212,12 @@ fn watch_sway_fullscreen(flag: Arc<AtomicBool>) {
     };
     flag.store(check(), Ordering::Relaxed);
     loop {
-        let Ok(mut child) = Command::new("swaymsg")
-            .args(["-m", "-t", "subscribe", "[\"window\"]"])
+        let mut cmd = Command::new("swaymsg");
+        cmd.args(["-m", "-t", "subscribe", "[\"window\"]"])
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+            .stderr(Stdio::null());
+        crate::process::die_with_parent(&mut cmd);
+        let Ok(mut child) = cmd.spawn() else {
             thread::sleep(Duration::from_secs(10));
             continue;
         };

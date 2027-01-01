@@ -65,8 +65,8 @@ impl AudioVisualizer {
                 // `stdbuf -o0` disables glibc's 8KB stdout block buffer so chunks arrive
                 // every ~10.6ms (~94Hz) instead of stalling in 128ms bursts.
                 if child.is_none() {
-                    child = Command::new("stdbuf")
-                        .args([
+                    let mut cmd = Command::new("stdbuf");
+                    cmd.args([
                             "-o0",
                             "pw-cat",
                             "-r",
@@ -80,9 +80,9 @@ impl AudioVisualizer {
                             "-",
                         ])
                         .stdout(Stdio::piped())
-                        .stderr(Stdio::null())
-                        .spawn()
-                        .ok();
+                        .stderr(Stdio::null());
+                    crate::process::die_with_parent(&mut cmd);
+                    child = cmd.spawn().ok();
 
                     if child.is_none() {
                         thread::sleep(Duration::from_millis(500));

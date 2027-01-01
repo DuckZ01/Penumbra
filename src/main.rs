@@ -2,6 +2,7 @@ mod config;
 mod hardware;
 mod island;
 mod modules;
+mod process;
 
 use gtk4::gdk;
 use gtk4::prelude::*;

@@ -266,12 +266,12 @@ fn hud_watcher(
                 *g = last_vol;
             }
             loop {
-                let Ok(mut child) = Command::new("pactl")
-                    .arg("subscribe")
+                let mut cmd = Command::new("pactl");
+                cmd.arg("subscribe")
                     .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                else {
+                    .stderr(Stdio::null());
+                crate::process::die_with_parent(&mut cmd);
+                let Ok(mut child) = cmd.spawn() else {
                     // Fallback if pactl is unavailable.
                     thread::sleep(Duration::from_millis(250));
                     if let Some((vol, muted)) = read_volume() {

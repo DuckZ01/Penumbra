@@ -198,12 +198,12 @@ fn clipboard_worker(shared: Arc<Mutex<ClipboardState>>) {
 
     loop {
         // `wl-paste --watch` blocks with 0% CPU until the Wayland clipboard changes.
-        let Ok(mut child) = Command::new("wl-paste")
-            .args(["--type", "text", "--watch", "echo", "changed"])
+        let mut cmd = Command::new("wl-paste");
+        cmd.args(["--type", "text", "--watch", "echo", "changed"])
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+            .stderr(Stdio::null());
+        crate::process::die_with_parent(&mut cmd);
+        let Ok(mut child) = cmd.spawn() else {
             thread::sleep(Duration::from_secs(3));
             continue;
         };
@@ -219,6 +219,7 @@ fn clipboard_worker(shared: Arc<Mutex<ClipboardState>>) {
                 }
             }
         }
+        let _ = child.kill();
         let _ = child.wait();
         thread::sleep(Duration::from_secs(1));
     }

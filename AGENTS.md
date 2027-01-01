@@ -69,6 +69,7 @@ src/
 ├── main.rs            # Defaults GSK_RENDERER=gl if unset, loads base CSS, launches AdwApplication
 ├── config.rs          # ~/.config/penumbra/config.toml (serde/toml) + ModuleId enum
 ├── hardware.rs        # Apple Silicon notch detection + event-driven niri FullscreenWatcher
+├── process.rs         # `die_with_parent` (`PR_SET_PDEATHSIG`) helper so long-lived child watchers never orphan
 ├── island/
 │   ├── state.rs       # IslandState + SmartContext priority & resting state resolution
 │   └── shell.rs       # Layer-shell window, input masking, TimedAnimation reveal, Pin, Menu & Settings
@@ -98,11 +99,12 @@ src/
    - Update `set_input_region` *immediately* on state transitions (`Idle`/`Ambient` -> tight pill bounds; `Expanded` -> pill + `14px` deadzone on left/right/bottom).
 4. **GTK4 renderer on Apple Silicon**: default `GSK_RENDERER=gl` in `main.rs` when unset.
 5. **No `gtk4::DropDown` inside the island**: `xdg_popup` surfaces trigger `motion.connect_leave` and close the island.
-6. **Event-driven background workers (0% idle CPU)**:
+6. **Event-driven background workers (0% idle CPU) & no orphaned children**:
    - `FullscreenWatcher` uses `niri msg -j event-stream` (not polling `niri msg`).
    - `HudViews` uses `pactl subscribe` for volume and a cached-max sysfs reader for brightness.
    - `MediaViews` only calls `read_system_volume()` while `page.is_mapped()`.
    - `AudioVisualizer` uses `stdbuf -o0 pw-cat` (preventing glibc 8KB pipe buffering stalls) and only runs when `Playing && !fullscreen`.
+   - Every long-lived child process (`wl-paste --watch`, `pactl subscribe`, `niri msg -j event-stream`, `swaymsg -m -t subscribe`, `stdbuf -o0 pw-cat`, `gst-launch-1.0`) MUST be configured with `crate::process::die_with_parent` (`PR_SET_PDEATHSIG(SIGTERM)` + `getppid()` race check) from a long-lived worker thread, and call `child.kill()` before `child.wait()` on pipe break so children never orphan on exit, crash, or restart.
 7. **GTK4 CSS quirks**:
    - `.penumbra-pill.idle` MUST keep `background-color: rgba(0, 0, 0, 0.01)` when `border: none` so Wayland hover hit-testing works.
    - No `transition: border-color` on `.penumbra-pill` (prevents white border flash on open).
