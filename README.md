@@ -7,13 +7,13 @@ Penumbra hugs the physical notch cutout (falling back to a top-center pill on no
 ## Features
 
 - **Hardware-Aware Notch Fit** — Auto-detects Apple Silicon MacBooks (13"/15" Air, 14"/16" Pro) and monitor scale, with manual overrides in Settings.
-- **Live Activities** — Compact side extensions for media playback (album art + 60fps PipeWire audio bars), running timers, and volume/brightness HUD (smooth 60fps bar, percentage, and crossfading icons). Automatically suppressed in fullscreen.
-- **Media Player** — MPRIS D-Bus controls, local & remote album art, and a minimal hover-reveal scrub bar.
-- **File Shelf** — Drag local files, browser images, or text up to the notch to park them (zero-copy references for local files, auto-cleaned temp files for web drops) and drag them back out into any app.
-- **Timer** — Full-width countdown (`-10m`/`-1m`/`+1m`/`+10m`, quick presets, Live Activity readout, desktop alert).
+- **Live Activities** — Compact side extensions for media playback (album art + unbuffered 94Hz PipeWire audio bars with vsync interpolation), running timers/stopwatches, and volume/brightness HUD (label, crossfading icons, smooth bar, and percentage). Automatically suppressed in fullscreen via event-driven `niri` stream.
+- **Media Player & Synced Lyrics** — MPRIS D-Bus controls, local & remote album art, hover-reveal scrub bar, 2%-step system volume bar, two-finger horizontal trackpad swipe to skip tracks, and an Apple Music-style scrolling Lyrics reel (`lrclib.net`) with click-to-seek.
+- **File Shelf** — Drag local files, browser images, or text up to the notch to park them and drag them back out into any app, with inline quick actions (Copy Path, Zip via `bsdtar`, and PNG/JPG/WebP conversion via `ffmpeg`).
+- **Timer & Stopwatch** — Countdown timer (`-10m`/`-1m`/`+1m`/`+10m`, quick presets, `notify-send` alert) + Stopwatch mode with tenths readout and laps, both wired to Live Activities.
 - **Camera Preview** — Privacy-gated mirrored webcam feed (`apple-isp` auto-detected) that only runs while the Camera tab is open.
-- **Notes & Clipboard** — Auto-saved scratchpad and event-driven Wayland clipboard history (`wl-paste --watch`, 0% idle CPU).
-- **Customizable** — Dynamic accent color swatches, configurable default view, smart priority overrides (drag > timer > parked shelf > default), and per-slider resets.
+- **Notes & Clipboard** — Auto-saved scratchpad and event-driven Wayland clipboard history (`wl-paste --watch`).
+- **Pin & Customization** — Top-bar pin button to keep the island open, dynamic accent color swatches, configurable default view, smart priority overrides, and per-slider resets.
 
 ## Compositors
 
@@ -27,7 +27,7 @@ Requires `zwlr_layer_shell_v1` via `gtk4-layer-shell`:
 Dependencies (Arch Linux / Aurora Silicon):
 
 ```bash
-sudo pacman -S gtk4 libadwaita gtk4-layer-shell pipewire wireplumber gstreamer gst-plugins-base gst-plugins-good wl-clipboard
+sudo pacman -S gtk4 libadwaita gtk4-layer-shell pipewire wireplumber gstreamer gst-plugins-base gst-plugins-good wl-clipboard ffmpeg libarchive
 ```
 
 Build and install:

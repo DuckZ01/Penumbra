@@ -1,8 +1,9 @@
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -243,28 +244,78 @@ impl HudViews {
 }
 
 fn hud_watcher(state: Arc<Mutex<HudInternal>>) {
-    let bl_dir = find_first_backlight();
+    // 1. Event-driven Volume watcher via `pactl subscribe` (0% idle CPU, zero polling forks).
+    {
+        let state_vol = state.clone();
+        thread::spawn(move || {
+            let mut last_vol = read_volume();
+            loop {
+                let Ok(mut child) = Command::new("pactl")
+                    .arg("subscribe")
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                else {
+                    // Fallback if pactl is unavailable.
+                    thread::sleep(Duration::from_millis(250));
+                    if let Some((vol, muted)) = read_volume() {
+                        let changed = match last_vol {
+                            Some((pv, pm)) => (vol - pv).abs() > 0.004 || muted != pm,
+                            None => false,
+                        };
+                        last_vol = Some((vol, muted));
+                        if changed {
+                            record_event(&state_vol, HudKind::Volume, vol, muted);
+                        }
+                    }
+                    continue;
+                };
 
-    let mut last_vol = read_volume();
-    let mut last_bl = bl_dir.as_ref().and_then(|d| read_sysfs_ratio(d));
-
-    loop {
-        thread::sleep(Duration::from_millis(90));
-
-        if let Some((vol, muted)) = read_volume() {
-            let changed = match last_vol {
-                Some((pv, pm)) => (vol - pv).abs() > 0.004 || muted != pm,
-                None => false,
-            };
-            last_vol = Some((vol, muted));
-            if changed {
-                record_event(&state, HudKind::Volume, vol, muted);
+                if let Some(stdout) = child.stdout.take() {
+                    let reader = BufReader::new(stdout);
+                    for line in reader.lines().map_while(Result::ok) {
+                        if line.contains("on sink") || line.contains("on server") {
+                            if let Some((vol, muted)) = read_volume() {
+                                let changed = match last_vol {
+                                    Some((pv, pm)) => (vol - pv).abs() > 0.004 || muted != pm,
+                                    None => false,
+                                };
+                                last_vol = Some((vol, muted));
+                                if changed {
+                                    record_event(&state_vol, HudKind::Volume, vol, muted);
+                                }
+                            }
+                        }
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                thread::sleep(Duration::from_secs(2));
             }
-        }
+        });
+    }
 
-        if let Some(ref dir) = bl_dir
-            && let Some(val) = read_sysfs_ratio(dir)
-        {
+    // 2. Zero-fork sysfs backlight watcher (caches max_brightness once, reads one kernel int).
+    let Some(bl_dir) = find_first_backlight() else {
+        return;
+    };
+    let max_bl: f64 = fs::read_to_string(bl_dir.join("max_brightness"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0.0);
+    if max_bl <= 0.0 {
+        return;
+    }
+    let bl_file = bl_dir.join("brightness");
+    let read_bl = || -> Option<f64> {
+        let cur: f64 = fs::read_to_string(&bl_file).ok()?.trim().parse().ok()?;
+        Some((cur / max_bl).clamp(0.0, 1.0))
+    };
+
+    let mut last_bl = read_bl();
+    loop {
+        thread::sleep(Duration::from_millis(100));
+        if let Some(val) = read_bl() {
             let changed = last_bl.is_some_and(|prev| (val - prev).abs() > 0.004);
             last_bl = Some(val);
             if changed {
@@ -307,23 +358,6 @@ fn find_first_backlight() -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn read_sysfs_ratio(dir: &PathBuf) -> Option<f64> {
-    let cur: f64 = fs::read_to_string(dir.join("brightness"))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    let max: f64 = fs::read_to_string(dir.join("max_brightness"))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    if max <= 0.0 {
-        return None;
-    }
-    Some((cur / max).clamp(0.0, 1.0))
 }
 
 fn draw_pill(cr: &gtk4::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {

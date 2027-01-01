@@ -1,5 +1,6 @@
 use std::fs;
-use std::process::Command;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -124,10 +125,40 @@ impl FullscreenWatcher {
         let flag_bg = fullscreen.clone();
 
         thread::spawn(move || {
+            // Initial check on startup.
+            flag_bg.store(check_niri_fullscreen(screen_w, screen_h), Ordering::Relaxed);
+
             loop {
-                let is_fs = check_niri_fullscreen(screen_w, screen_h);
-                flag_bg.store(is_fs, Ordering::Relaxed);
-                thread::sleep(Duration::from_millis(400));
+                // Event-driven stream: blocks in the kernel at 0% CPU until niri emits a window event.
+                let Ok(mut child) = Command::new("niri")
+                    .args(["msg", "-j", "event-stream"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                else {
+                    // Not running under niri; stay idle.
+                    thread::sleep(Duration::from_secs(10));
+                    continue;
+                };
+
+                if let Some(stdout) = child.stdout.take() {
+                    let reader = BufReader::new(stdout);
+                    for line in reader.lines().map_while(Result::ok) {
+                        if line.contains("WindowFocusChanged")
+                            || line.contains("WindowsChanged")
+                            || line.contains("WindowOpenedOrChanged")
+                            || line.contains("WindowLayoutsChanged")
+                            || line.contains("WindowClosed")
+                            || line.contains("WorkspaceActivated")
+                        {
+                            let is_fs = check_niri_fullscreen(screen_w, screen_h);
+                            flag_bg.store(is_fs, Ordering::Relaxed);
+                        }
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                thread::sleep(Duration::from_secs(2));
             }
         });
 

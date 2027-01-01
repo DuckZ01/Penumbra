@@ -478,6 +478,7 @@ pub struct MediaViews {
     pub page: gtk4::Box,
     pub ear_art: gtk4::Picture,
     pub ear_fallback: gtk4::Image,
+    backend: MediaBackend,
     art_frame: gtk4::Overlay,
     art_picture: gtk4::Picture,
     art_fallback: gtk4::Image,
@@ -842,6 +843,7 @@ impl MediaViews {
             page,
             ear_art,
             ear_fallback,
+            backend,
             art_frame,
             art_picture,
             art_fallback,
@@ -888,8 +890,10 @@ impl MediaViews {
     }
 
     pub fn apply_snapshot(&self, snap: &MediaSnapshot) {
-        // Keep system volume bar in sync even when nothing is playing.
-        if let Some((vol, muted)) = read_system_volume() {
+        // Keep system volume bar in sync ONLY while the Media page is visible (zero idle forks).
+        if self.page.is_mapped()
+            && let Some((vol, muted)) = read_system_volume()
+        {
             let pct = if muted {
                 0.0
             } else {
@@ -1038,12 +1042,21 @@ impl MediaViews {
                     }
                     LyricsData::Synced(entries) => {
                         add_spacer(&self.lyrics_list);
-                        for (_, text) in entries {
+                        for (ts, text) in entries {
                             let lbl = gtk4::Label::new(Some(text));
                             lbl.add_css_class("lyric-line");
+                            lbl.add_css_class("clickable");
                             lbl.set_halign(gtk4::Align::Fill);
                             lbl.set_xalign(0.0);
                             lbl.set_wrap(true);
+                            lbl.set_cursor_from_name(Some("pointer"));
+                            let click = gtk4::GestureClick::new();
+                            let b = self.backend.clone();
+                            let seek_us = *ts;
+                            click.connect_released(move |_, _, _, _| {
+                                b.send(MediaCommand::SetPosition(seek_us));
+                            });
+                            lbl.add_controller(click);
                             self.lyrics_list.append(&lbl);
                             labels.push(lbl);
                         }
