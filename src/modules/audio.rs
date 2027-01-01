@@ -9,9 +9,9 @@ use std::thread;
 use std::time::Duration;
 
 pub const NUM_BARS: usize = 5;
-const SAMPLE_RATE: f32 = 16000.0;
-const CHUNK_SAMPLES: usize = 256;
-const BAND_FREQS: [f32; NUM_BARS] = [90.0, 240.0, 600.0, 1500.0, 3600.0];
+const SAMPLE_RATE: f32 = 48000.0;
+const CHUNK_SAMPLES: usize = 512;
+const BAND_FREQS: [f32; NUM_BARS] = [95.0, 280.0, 660.0, 1600.0, 3800.0];
 
 /// Captures the PipeWire default output sink monitor ONLY while `active` is true,
 /// computing 5 smooth frequency-band amplitudes (0.0..=1.0).
@@ -61,16 +61,20 @@ impl AudioVisualizer {
                     continue;
                 }
 
-                // Spawn pw-cat capturing the default audio output monitor (not the mic).
+                // Spawn unbuffered pw-cat capturing the default audio output monitor.
+                // `stdbuf -o0` disables glibc's 8KB stdout block buffer so chunks arrive
+                // every ~10.6ms (~94Hz) instead of stalling in 128ms bursts.
                 if child.is_none() {
-                    child = Command::new("pw-cat")
+                    child = Command::new("stdbuf")
                         .args([
+                            "-o0",
+                            "pw-cat",
                             "-r",
                             "--raw",
                             "--format=f32",
-                            "--rate=16000",
+                            "--rate=48000",
                             "--channels=1",
-                            "--latency=15ms",
+                            "--latency=10ms",
                             "-P",
                             "{ stream.capture.sink=true }",
                             "-",
@@ -130,9 +134,9 @@ impl AudioVisualizer {
 
                 // Track a gentle adaptive ceiling (fast rise, slow decay, low floor).
                 if frame_max > peak_env {
-                    peak_env = peak_env * 0.65 + frame_max * 0.35;
+                    peak_env = peak_env * 0.78 + frame_max * 0.22;
                 } else {
-                    peak_env = (peak_env * 0.975).max(0.008);
+                    peak_env = (peak_env * 0.992).max(0.008);
                 }
 
                 for b in 0..NUM_BARS {
@@ -141,10 +145,10 @@ impl AudioVisualizer {
                     let shaped = rel.powf(0.75).clamp(0.0, 1.0);
                     if shaped > smoothed[b] {
                         // Fast fierce attack.
-                        smoothed[b] = smoothed[b] * 0.18 + shaped * 0.82;
+                        smoothed[b] = smoothed[b] * 0.25 + shaped * 0.75;
                     } else {
                         // Crisp release.
-                        smoothed[b] = smoothed[b] * 0.62 + shaped * 0.38;
+                        smoothed[b] = smoothed[b] * 0.80 + shaped * 0.20;
                     }
                 }
 
@@ -178,10 +182,11 @@ impl AudioVisualizer {
         area.set_content_height(height);
         area.set_valign(gtk4::Align::Center);
 
-        let bars_draw = self.bars.clone();
+        let displayed = std::rc::Rc::new(std::cell::RefCell::new([0.0f32; NUM_BARS]));
+        let displayed_draw = displayed.clone();
         let color_draw = self.color.clone();
         area.set_draw_func(move |_, cr, w, h| {
-            let values = bars_draw.lock().map(|g| *g).unwrap_or([0.0; NUM_BARS]);
+            let values = *displayed_draw.borrow();
             let (red, green, blue) = color_draw
                 .lock()
                 .map(|g| *g)
@@ -205,14 +210,29 @@ impl AudioVisualizer {
             }
         });
 
-        // Redraw at 60fps only while active and mapped.
-        let area_weak = area.downgrade();
+        // Vsync-locked frame tick: smoothly interpolates toward the 94Hz PipeWire bars
+        // on every compositor frame while active (zero redraws when idle).
+        let bars_tick = self.bars.clone();
         let active_tick = self.active.clone();
-        glib::timeout_add_local(Duration::from_millis(16), move || {
-            let Some(area) = area_weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if active_tick.load(Ordering::Relaxed) && area.is_mapped() {
+        area.add_tick_callback(move |area, _| {
+            let is_active = active_tick.load(Ordering::Relaxed);
+            let target = bars_tick.lock().map(|g| *g).unwrap_or([0.0; NUM_BARS]);
+            let mut cur = displayed.borrow_mut();
+            let mut changed = false;
+
+            for i in 0..NUM_BARS {
+                let dst = if is_active { target[i] } else { 0.0 };
+                let alpha = if dst > cur[i] { 0.55 } else { 0.24 };
+                let next = cur[i] + (dst - cur[i]) * alpha;
+                let next = if next < 0.005 { 0.0 } else { next };
+                if (next - cur[i]).abs() > 0.001 {
+                    changed = true;
+                }
+                cur[i] = next;
+            }
+            drop(cur);
+
+            if (is_active || changed) && area.is_mapped() {
                 area.queue_draw();
             }
             glib::ControlFlow::Continue
