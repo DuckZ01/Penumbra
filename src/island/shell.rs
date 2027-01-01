@@ -64,10 +64,20 @@ impl SharedState {
         }
     }
 
+    fn auto_hide_from_zero(&self) -> bool {
+        self.config.hide_when_idle && !self.detected_geom.flush_with_notch
+    }
+
     fn target_dimensions(&self, state: IslandState) -> (f64, f64) {
         let (nw, nh, _) = self.base_notch();
         match state {
-            IslandState::Idle => (nw as f64, nh as f64),
+            IslandState::Idle => {
+                if self.auto_hide_from_zero() {
+                    (nw as f64, 0.0)
+                } else {
+                    (nw as f64, nh as f64)
+                }
+            }
             IslandState::Ambient => {
                 let extra = if self.config.hud_enabled && self.smart_ctx.hud_active {
                     AMBIENT_HUD_EXTRA_WIDTH
@@ -114,6 +124,9 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         detected_geom.height
     };
 
+    let initial_hide = config.hide_when_idle;
+    let initial_slide_zero = initial_hide && !detected_geom.flush_with_notch;
+
     let shared = Rc::new(RefCell::new(SharedState {
         config,
         profile,
@@ -122,7 +135,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         active_module: ModuleId::Media,
         smart_ctx: SmartContext::default(),
         current_width: initial_w as f64,
-        current_height: initial_h as f64,
+        current_height: if initial_slide_zero { 0.0 } else { initial_h as f64 },
         target_width: initial_w as f64,
         open_timer: None,
         close_timer: None,
@@ -147,7 +160,14 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     window.set_anchor(Edge::Top, true);
     window.set_exclusive_zone(-1);
     window.set_keyboard_mode(KeyboardMode::None);
-    window.set_margin(Edge::Top, shared.borrow().base_notch().2);
+    window.set_margin(
+        Edge::Top,
+        if initial_slide_zero {
+            0
+        } else {
+            shared.borrow().base_notch().2
+        },
+    );
 
     // Outer transparent canvas that centers the pill horizontally at the top edge.
     let canvas = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -158,14 +178,16 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     // The visible black island pill.
     let pill = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     pill.add_css_class("penumbra-pill");
-    pill.add_css_class("idle");
-    if shared.borrow().detected_geom.flush_with_notch {
+    if initial_hide {
+        pill.add_css_class("idle");
+    }
+    if shared.borrow().detected_geom.flush_with_notch || initial_slide_zero {
         pill.add_css_class("flush-notch");
     }
     pill.set_halign(gtk4::Align::Center);
     pill.set_valign(gtk4::Align::Start);
     pill.set_overflow(gtk4::Overflow::Hidden);
-    pill.set_size_request(initial_w, initial_h);
+    pill.set_size_request(initial_w, if initial_slide_zero { 12 } else { initial_h });
 
     // Dynamic accent CSS provider (defines @penumbra_accent + @penumbra_accent_fg live).
     let accent_provider = gtk4::CssProvider::new();
@@ -204,7 +226,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     //                and Settings + Menu buttons on the right of the notch!
     let ambient_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     ambient_row.add_css_class("ambient-row");
-    ambient_row.set_height_request(initial_h);
+    ambient_row.set_height_request(if initial_slide_zero { 0 } else { initial_h });
 
     let left_ear = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
     left_ear.add_css_class("ambient-ear");
@@ -410,6 +432,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let shared = shared.clone();
         let window = window.clone();
         let pill = pill.clone();
+        let ambient_row = ambient_row.clone();
         let expanded_clip = expanded_clip.clone();
         let expanded_box = expanded_box.clone();
         let left_ear = left_ear.clone();
@@ -489,7 +512,10 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             }
 
             let expanding = next_state == IslandState::Expanded;
-            let notch_h = shared.borrow().base_notch().1 as f64;
+            let (notch_h, slide_zero) = {
+                let st = shared.borrow();
+                (st.base_notch().1 as f64, st.auto_hide_from_zero())
+            };
             let target_w = to_w;
 
             // Update Wayland input region immediately to target bounds so collapsing
@@ -499,6 +525,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             let morph_target = adw::CallbackAnimationTarget::new({
                 let shared = shared.clone();
                 let pill = pill.clone();
+                let ambient_row = ambient_row.clone();
                 let expanded_clip = expanded_clip.clone();
                 move |t| {
                     let w = from_w + (to_w - from_w) * t;
@@ -510,6 +537,9 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     }
                     let iw = w.round() as i32;
                     let ih = h.round() as i32;
+                    if slide_zero {
+                        ambient_row.set_height_request(ih.min(notch_h.round() as i32).max(0));
+                    }
                     let content_h = (h - notch_h).max(0.0).round() as i32;
                     expanded_clip.set_size_request(iw, content_h);
                     // Keep inner content dead-center on screen while the pill widens symmetrically.
@@ -520,7 +550,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     } else {
                         (1.0 - t * 2.2).clamp(0.0, 1.0)
                     });
-                    pill.set_size_request(iw, ih);
+                    pill.set_size_request(iw, ih.max(0));
                 }
             });
 
@@ -530,8 +560,17 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 let pill_done = pill.clone();
                 let shared_done = shared.clone();
                 anim.connect_done(move |_| {
-                    if shared_done.borrow().island_state == IslandState::Idle {
-                        pill_done.add_css_class("idle");
+                    let st = shared_done.borrow();
+                    if st.island_state == IslandState::Idle {
+                        if st.config.hide_when_idle {
+                            pill_done.add_css_class("idle");
+                        }
+                        if st.auto_hide_from_zero() {
+                            // Keep a 12px invisible hit-test strip at the top edge so hovering
+                            // still triggers open, while current_height stays 0.0 for the next slide-out.
+                            let nw = st.base_notch().0;
+                            pill_done.set_size_request(nw, 12);
+                        }
                     }
                 });
             }
@@ -1187,6 +1226,37 @@ fn build_settings_page(
         });
     }
     card_toggles.append(&switch_row("Hardware HUD (volume / brightness)", &hud_sw));
+
+    let hide_idle_sw = gtk4::Switch::new();
+    hide_idle_sw.set_active(shared.borrow().config.hide_when_idle);
+    {
+        let shared = shared.clone();
+        let pill = pill.clone();
+        let window = window.clone();
+        let ambient_row = ambient_row.clone();
+        hide_idle_sw.connect_active_notify(move |sw| {
+            let (slide_zero, flush, top_margin, nh) = {
+                let mut st = shared.borrow_mut();
+                st.config.hide_when_idle = sw.is_active();
+                let _ = st.config.save();
+                let (_, nh, top) = st.base_notch();
+                (
+                    st.auto_hide_from_zero(),
+                    st.detected_geom.flush_with_notch,
+                    top,
+                    nh,
+                )
+            };
+            if flush || slide_zero {
+                pill.add_css_class("flush-notch");
+            } else {
+                pill.remove_css_class("flush-notch");
+            }
+            window.set_margin(Edge::Top, if slide_zero { 0 } else { top_margin });
+            ambient_row.set_height_request(nh);
+        });
+    }
+    card_toggles.append(&switch_row("Hide when idle", &hide_idle_sw));
     vbox.append(&card_toggles);
 
     // --- Section 3: Sizing & Timing Sliders (compact inline value + reset) ---
@@ -1381,6 +1451,7 @@ fn build_settings_page(
         let smart_sw = smart_sw.clone();
         let live_sw = live_sw.clone();
         let hud_sw = hud_sw.clone();
+        let hide_idle_sw = hide_idle_sw.clone();
         let accent_provider = accent_provider.clone();
         let audio_viz = audio_viz.clone();
         let close_scale = close_scale.clone();
@@ -1412,6 +1483,7 @@ fn build_settings_page(
             smart_sw.set_active(defs.smart_overrides);
             live_sw.set_active(defs.ambient_ears_enabled);
             hud_sw.set_active(defs.hud_enabled);
+            hide_idle_sw.set_active(defs.hide_when_idle);
             close_scale.set_value(defs.hover_close_delay_ms as f64);
             exp_w_scale.set_value(defs.notch_override.expanded_width as f64);
             exp_h_scale.set_value(defs.notch_override.expanded_height as f64);
