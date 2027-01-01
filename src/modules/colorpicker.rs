@@ -76,6 +76,8 @@ pub struct ColorPickerViews {
     hex_label: gtk4::Label,
     status_label: gtk4::Label,
     recent_row: gtk4::Box,
+    on_pick_start: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    on_pick_done: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl ColorPickerViews {
@@ -204,14 +206,20 @@ impl ColorPickerViews {
             hex_label,
             status_label,
             recent_row,
+            on_pick_start: Rc::new(RefCell::new(None)),
+            on_pick_done: Rc::new(RefCell::new(None)),
         };
 
-        // Wire Pick button (spawns native `niri msg pick-color` on a background thread).
+        // Wire Pick button (retracts notch immediately, spawns native `niri msg pick-color`
+        // on a background thread, then re-expands directly to Color Picker once picked).
         {
             let ch = picked_channel.clone();
             let v = views.clone();
             pick_btn.connect_clicked(move |_| {
                 v.status_label.set_text("Click any pixel on screen…");
+                if let Some(cb) = v.on_pick_start.borrow().as_ref() {
+                    cb();
+                }
                 let ch_bg = ch.clone();
                 thread::spawn(move || {
                     if let Some(rgb) = run_niri_pick_color() {
@@ -224,15 +232,18 @@ impl ColorPickerViews {
             });
         }
 
-        // Poll picked channel lightly (150ms, no-op unless a color just arrived).
+        // Poll picked channel lightly (120ms, no-op unless a color just arrived).
         {
             let ch = picked_channel.clone();
             let v = views.clone();
-            glib::timeout_add_local(Duration::from_millis(150), move || {
+            glib::timeout_add_local(Duration::from_millis(120), move || {
                 let maybe = ch.lock().ok().and_then(|mut g| g.take());
                 if let Some(rgb) = maybe {
                     v.select_color(rgb, true);
                     v.flash_status(&format!("Picked & copied {}", rgb.hex()));
+                    if let Some(cb) = v.on_pick_done.borrow().as_ref() {
+                        cb();
+                    }
                 }
                 glib::ControlFlow::Continue
             });
@@ -269,6 +280,15 @@ impl ColorPickerViews {
 
         views.rebuild_recent();
         views
+    }
+
+    pub fn set_on_pick_callbacks<FStart, FDone>(&self, on_start: FStart, on_done: FDone)
+    where
+        FStart: Fn() + 'static,
+        FDone: Fn() + 'static,
+    {
+        *self.on_pick_start.borrow_mut() = Some(Rc::new(on_start));
+        *self.on_pick_done.borrow_mut() = Some(Rc::new(on_done));
     }
 
     fn select_color(&self, rgb: Rgb, record: bool) {

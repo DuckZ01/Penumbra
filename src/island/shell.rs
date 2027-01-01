@@ -793,6 +793,53 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         });
     }
 
+    // Color Picker workflow: retract immediately when Pick is clicked so the screen is clear,
+    // then auto-expand straight back to Color Picker once a pixel is sampled (staying open
+    // until the user hovers onto the notch and leaves again).
+    {
+        let shared_start = shared.clone();
+        let transition_start = transition_to.clone();
+
+        let shared_done = shared.clone();
+        let transition_done = transition_to.clone();
+        let stack_done = stack.clone();
+        let title_done = title_label.clone();
+        let camera_done = camera_views.clone();
+        let window_done = window.clone();
+
+        colorpicker_views.set_on_pick_callbacks(
+            move || {
+                let rest = {
+                    let mut st = shared_start.borrow_mut();
+                    if let Some(id) = st.open_timer.take() {
+                        id.remove();
+                    }
+                    if let Some(id) = st.close_timer.take() {
+                        id.remove();
+                    }
+                    st.smart_ctx.resting_state(&st.config)
+                };
+                transition_start(rest);
+            },
+            move || {
+                {
+                    let mut st = shared_done.borrow_mut();
+                    if let Some(id) = st.close_timer.take() {
+                        id.remove();
+                    }
+                    st.active_module = ModuleId::ColorPicker;
+                }
+                transition_done(IslandState::Expanded);
+                // Override default view so we land directly on Color Picker with the new swatch.
+                shared_done.borrow_mut().active_module = ModuleId::ColorPicker;
+                stack_done.set_visible_child_name(ModuleId::ColorPicker.as_stack_name());
+                title_done.set_text(ModuleId::ColorPicker.label());
+                camera_done.set_active(false);
+                sync_keyboard_mode(&window_done, ModuleId::ColorPicker);
+            },
+        );
+    }
+
     // Log detected hardware for quick debugging.
     {
         let st = shared.borrow();
