@@ -65,6 +65,10 @@ Managed in-app via the Settings panel and persisted to `~/.config/penumbra/`:
 - `checklist.toml` — saved tasks
 - `colors.toml` — recent color picker swatches
 
+## Credits
+
+- Built and designed by [DuckZ01](https://github.com/DuckZ01), vibecoded with **Antigravity** (Google DeepMind).
+
 ## License
 
 GPL-3.0
