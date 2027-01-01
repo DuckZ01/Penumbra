@@ -30,10 +30,18 @@ Requires `zwlr_layer_shell_v1` via `gtk4-layer-shell`:
 
 ## Build & Install
 
-1. Install dependencies (Arch Linux / Aurora Silicon):
+Works on any Linux distro (`aarch64` & `x86_64`) running a supported Wayland compositor.
 
+1. Install dependencies:
+
+**Arch Linux / Aurora Silicon:**
 ```bash
 sudo pacman -S rust gtk4 libadwaita gtk4-layer-shell pipewire wireplumber gstreamer gst-plugins-base gst-plugins-good wl-clipboard ffmpeg libarchive
+```
+
+**Fedora / Fedora Asahi Remix:**
+```bash
+sudo dnf install rust cargo gtk4-devel libadwaita-devel gtk4-layer-shell-devel pipewire-utils wireplumber gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good wl-clipboard ffmpeg bsdtar
 ```
 
 2. Clone the repository:
