@@ -659,7 +659,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             let is_fullscreen = fullscreen_watcher.is_fullscreen();
             let hud_snap = hud_views.snapshot();
             let hud_enabled = shared.borrow().config.hud_enabled;
-            let show_hud = !is_fullscreen && hud_enabled && hud_snap.active;
+            let show_hud = hud_enabled && hud_snap.active;
 
             // Update MPRIS/media every 3rd tick (~240ms) to stay lightweight.
             let (media_playing, timer_on, shelf_items) = if count % 3 == 1 {
