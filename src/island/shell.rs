@@ -41,6 +41,7 @@ struct SharedState {
     open_timer: Option<glib::SourceId>,
     close_timer: Option<glib::SourceId>,
     morph_anim: Option<adw::TimedAnimation>,
+    pinned: bool,
 }
 
 impl SharedState {
@@ -122,6 +123,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         open_timer: None,
         close_timer: None,
         morph_anim: None,
+        pinned: false,
     }));
 
     let window = gtk4::ApplicationWindow::builder()
@@ -240,11 +242,19 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     right_ear.append(&timer_views.ear_label);
     right_ear.append(&wave_widget);
 
-    // Expanded top-right controls (sits right of the physical notch): Settings gear + Menu.
+    // Expanded top-right controls (sits right of the physical notch): Pin + Settings gear + Menu.
     let header_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     header_actions.set_halign(gtk4::Align::End);
     header_actions.set_valign(gtk4::Align::Center);
     header_actions.set_visible(false);
+
+    let pin_btn = gtk4::ToggleButton::new();
+    pin_btn.set_icon_name("view-pin-symbolic");
+    pin_btn.add_css_class("pill-icon-btn");
+    pin_btn.set_valign(gtk4::Align::Center);
+    pin_btn.set_halign(gtk4::Align::Center);
+    pin_btn.set_size_request(24, 24);
+    pin_btn.set_tooltip_text(Some("Pin open"));
 
     let settings_btn = gtk4::Button::from_icon_name("emblem-system-symbolic");
     settings_btn.add_css_class("pill-icon-btn");
@@ -256,8 +266,22 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     let menu_btn = gtk4::Button::with_label("Menu");
     menu_btn.add_css_class("header-menu-btn");
 
+    header_actions.append(&pin_btn);
     header_actions.append(&settings_btn);
     header_actions.append(&menu_btn);
+
+    {
+        let shared_pin = shared.clone();
+        pin_btn.connect_toggled(move |tb| {
+            let mut st = shared_pin.borrow_mut();
+            st.pinned = tb.is_active();
+            if st.pinned {
+                if let Some(id) = st.close_timer.take() {
+                    id.remove();
+                }
+            }
+        });
+    }
 
     ambient_row.append(&left_ear);
     ambient_row.append(&title_label);
@@ -721,7 +745,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 if let Some(id) = st.open_timer.take() {
                     id.remove();
                 }
-                if st.close_timer.is_some() {
+                if st.pinned || st.close_timer.is_some() {
                     return;
                 }
                 st.config.hover_close_delay_ms
@@ -735,6 +759,9 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     let rest = {
                         let mut st = shared_inner.borrow_mut();
                         st.close_timer = None;
+                        if st.pinned {
+                            return;
+                        }
                         st.smart_ctx.resting_state(&st.config)
                     };
                     transition_inner(rest);
@@ -788,6 +815,9 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             glib::timeout_add_local_once(std::time::Duration::from_millis(160), move || {
                 let rest = {
                     let st = shared_inner.borrow();
+                    if st.pinned {
+                        return;
+                    }
                     st.smart_ctx.resting_state(&st.config)
                 };
                 transition_inner(rest);

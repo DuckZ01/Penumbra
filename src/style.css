@@ -84,6 +84,11 @@ window.penumbra-window *:drop(active) {
     color: #ffffff;
 }
 
+.pill-icon-btn:checked {
+    background: @penumbra_accent;
+    color: @penumbra_accent_fg;
+}
+
 .header-menu-btn {
     background: rgba(255, 255, 255, 0.06);
     color: rgba(255, 255, 255, 0.74);
