@@ -61,7 +61,7 @@ impl HudViews {
         }
 
         // Crossfading icon stack + label ("Volume" / "Muted" / "Brightness") on the left ear.
-        let left_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
+        let left_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         left_box.set_valign(gtk4::Align::Center);
         left_box.set_visible(false);
 
