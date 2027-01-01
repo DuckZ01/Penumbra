@@ -65,7 +65,7 @@ Managed in-app via the Settings panel and persisted to `~/.config/penumbra/`:
 - `checklist.toml` — saved tasks
 - `colors.toml` — recent color picker swatches
 
-> *Note: This project was vibecoded with AI (Antigravity).*
+> *This project was vibecoded with Antigravity (Gemini Neon).*
 
 ## License
 
