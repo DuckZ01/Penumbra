@@ -25,7 +25,7 @@ const MAX_CANVAS_WIDTH: i32 = 640;
 const MAX_CANVAS_HEIGHT: i32 = 380;
 const AMBIENT_MEDIA_EXTRA_WIDTH: i32 = 104;
 const AMBIENT_TIMER_EXTRA_WIDTH: i32 = 128;
-const AMBIENT_HUD_EXTRA_WIDTH: i32 = 184;
+const AMBIENT_HUD_EXTRA_WIDTH: i32 = 192;
 /// Invisible forgiving hover deadzone around the pill ONLY while expanded.
 const EXPANDED_DEADZONE_PX: i32 = 14;
 
