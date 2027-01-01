@@ -665,9 +665,10 @@ impl MediaViews {
 
         let lyrics_header = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         let lyrics_hdr_lbl = gtk4::Label::new(Some("Lyrics"));
-        lyrics_hdr_lbl.add_css_class("shelf-hint");
+        lyrics_hdr_lbl.add_css_class("media-title");
         lyrics_hdr_lbl.set_hexpand(true);
         lyrics_hdr_lbl.set_halign(gtk4::Align::Start);
+        lyrics_hdr_lbl.set_valign(gtk4::Align::Center);
 
         let lyrics_back_btn = gtk4::Button::from_icon_name("go-previous-symbolic");
         lyrics_back_btn.add_css_class("media-lyrics-btn");
