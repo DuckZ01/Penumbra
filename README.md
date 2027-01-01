@@ -36,12 +36,12 @@ Works on any Linux distro (`aarch64` & `x86_64`) running a supported Wayland com
 
 **Arch:**
 ```bash
-sudo pacman -S rust gtk4 libadwaita gtk4-layer-shell pipewire wireplumber gstreamer gst-plugins-base gst-plugins-good wl-clipboard ffmpeg libarchive
+sudo pacman -S rust gtk4 libadwaita gtk4-layer-shell adwaita-icon-theme pipewire wireplumber libpulse libnotify gstreamer gst-plugins-base gst-plugins-good wl-clipboard ffmpeg libarchive
 ```
 
 **Fedora:**
 ```bash
-sudo dnf install rust cargo gtk4-devel libadwaita-devel gtk4-layer-shell-devel pipewire-utils wireplumber gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good wl-clipboard ffmpeg bsdtar
+sudo dnf install rust cargo gtk4-devel libadwaita-devel gtk4-layer-shell-devel adwaita-icon-theme pipewire-utils wireplumber pulseaudio-utils libnotify gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good wl-clipboard ffmpeg bsdtar
 ```
 
 2. Clone the repository:
