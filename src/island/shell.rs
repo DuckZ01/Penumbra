@@ -25,7 +25,7 @@ const MAX_CANVAS_WIDTH: i32 = 640;
 const MAX_CANVAS_HEIGHT: i32 = 380;
 const AMBIENT_MEDIA_EXTRA_WIDTH: i32 = 104;
 const AMBIENT_TIMER_EXTRA_WIDTH: i32 = 128;
-const AMBIENT_HUD_EXTRA_WIDTH: i32 = 164;
+const AMBIENT_HUD_EXTRA_WIDTH: i32 = 184;
 /// Invisible forgiving hover deadzone around the pill ONLY while expanded.
 const EXPANDED_DEADZONE_PX: i32 = 14;
 
@@ -220,7 +220,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     ear_timer_icon.set_pixel_size(15);
     ear_timer_icon.set_visible(false);
 
-    left_ear.append(&hud_views.left_stack);
+    left_ear.append(&hud_views.left_box);
     left_ear.append(&ear_art_frame);
     left_ear.append(&ear_timer_icon);
 
