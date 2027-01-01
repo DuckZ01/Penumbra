@@ -20,6 +20,7 @@ pub struct MediaSnapshot {
     pub available: bool,
     pub playing: bool,
     pub player_name: String,
+    pub player_count: usize,
     pub title: String,
     pub artist: String,
     pub art_url: String,
@@ -35,6 +36,7 @@ pub enum MediaCommand {
     Next,
     Previous,
     SetPosition(i64),
+    CyclePlayer,
 }
 
 #[derive(Clone)]
@@ -72,22 +74,50 @@ fn mpris_worker(latest: Arc<Mutex<MediaSnapshot>>, cmd_rx: Receiver<MediaCommand
     let mut cached_art_url = String::new();
     let mut cached_art_bytes: Option<Arc<Vec<u8>>> = None;
     let mut active_bus: Option<String> = None;
+    let mut pinned_bus: Option<String> = None;
     let mut active_track_id: Option<String> = None;
 
     loop {
+        let mut cycle_requested = false;
         // Process any pending UI commands immediately.
         while let Ok(cmd) = cmd_rx.try_recv() {
-            if let Some(ref bus) = active_bus {
-                execute_command(&conn, bus, active_track_id.as_deref(), cmd);
+            match cmd {
+                MediaCommand::CyclePlayer => cycle_requested = true,
+                other => {
+                    if let Some(ref bus) = active_bus {
+                        execute_command(&conn, bus, active_track_id.as_deref(), other);
+                    }
+                }
             }
         }
 
         let players = list_mpris_players(&conn);
-        let chosen = pick_best_player(&conn, &players);
+        let active_players = collect_active_players(&conn, &players);
+
+        if cycle_requested && active_players.len() > 1 {
+            let cur_idx = active_bus
+                .as_deref()
+                .and_then(|b| active_players.iter().position(|(bus, _)| bus == b))
+                .unwrap_or(0);
+            let next_idx = (cur_idx + 1) % active_players.len();
+            pinned_bus = Some(active_players[next_idx].0.clone());
+        }
+
+        let chosen = if let Some(ref pb) = pinned_bus {
+            if let Some(found) = active_players.iter().find(|(bus, _)| bus == pb) {
+                Some(found.clone())
+            } else {
+                pinned_bus = None;
+                pick_best_from(&active_players)
+            }
+        } else {
+            pick_best_from(&active_players)
+        };
 
         let snap = if let Some((bus, playing)) = chosen {
             active_bus = Some(bus.clone());
             let mut s = read_player_state(&conn, &bus, playing);
+            s.player_count = active_players.len();
             active_track_id = s.track_id.clone();
 
             if s.art_url != cached_art_url {
@@ -98,6 +128,7 @@ fn mpris_worker(latest: Arc<Mutex<MediaSnapshot>>, cmd_rx: Receiver<MediaCommand
             s
         } else {
             active_bus = None;
+            pinned_bus = None;
             active_track_id = None;
             MediaSnapshot::default()
         };
@@ -108,8 +139,22 @@ fn mpris_worker(latest: Arc<Mutex<MediaSnapshot>>, cmd_rx: Receiver<MediaCommand
 
         // Wait up to 350ms, waking up immediately if a user clicks a button.
         if let Ok(cmd) = cmd_rx.recv_timeout(Duration::from_millis(350)) {
-            if let Some(ref bus) = active_bus {
-                execute_command(&conn, bus, active_track_id.as_deref(), cmd);
+            match cmd {
+                MediaCommand::CyclePlayer => {
+                    if active_players.len() > 1 {
+                        let cur_idx = active_bus
+                            .as_deref()
+                            .and_then(|b| active_players.iter().position(|(bus, _)| bus == b))
+                            .unwrap_or(0);
+                        let next_idx = (cur_idx + 1) % active_players.len();
+                        pinned_bus = Some(active_players[next_idx].0.clone());
+                    }
+                }
+                other => {
+                    if let Some(ref bus) = active_bus {
+                        execute_command(&conn, bus, active_track_id.as_deref(), other);
+                    }
+                }
             }
         }
     }
@@ -131,8 +176,8 @@ fn list_mpris_players(conn: &Connection) -> Vec<String> {
         .collect()
 }
 
-fn pick_best_player(conn: &Connection, players: &[String]) -> Option<(String, bool)> {
-    let mut fallback: Option<(String, bool)> = None;
+fn collect_active_players(conn: &Connection, players: &[String]) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
     for bus in players {
         let Ok(proxy) = Proxy::new(
             conn,
@@ -146,13 +191,21 @@ fn pick_best_player(conn: &Connection, players: &[String]) -> Option<(String, bo
             .get_property("PlaybackStatus")
             .unwrap_or_else(|_| "Stopped".to_string());
         if status == "Playing" {
-            return Some((bus.clone(), true));
-        }
-        if status == "Paused" && fallback.is_none() {
-            fallback = Some((bus.clone(), false));
+            out.push((bus.clone(), true));
+        } else if status == "Paused" {
+            out.push((bus.clone(), false));
         }
     }
-    fallback
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn pick_best_from(active: &[(String, bool)]) -> Option<(String, bool)> {
+    active
+        .iter()
+        .find(|(_, playing)| *playing)
+        .or_else(|| active.first())
+        .cloned()
 }
 
 fn read_player_state(conn: &Connection, bus: &str, playing: bool) -> MediaSnapshot {
@@ -208,6 +261,7 @@ fn read_player_state(conn: &Connection, bus: &str, playing: bool) -> MediaSnapsh
         available: true,
         playing,
         player_name: clean_bus_name(bus),
+        player_count: 1,
         title,
         artist,
         art_url,
@@ -245,6 +299,7 @@ fn execute_command(conn: &Connection, bus: &str, track_id: Option<&str>, cmd: Me
                 let _: Result<(), _> = proxy.call("SetPosition", &(obj_path, pos_us));
             }
         }
+        MediaCommand::CyclePlayer => {}
     }
 }
 
@@ -488,6 +543,7 @@ pub struct MediaViews {
     prev_btn: gtk4::Button,
     play_btn: gtk4::Button,
     next_btn: gtk4::Button,
+    player_btn: gtk4::Button,
     lyrics_btn: gtk4::ToggleButton,
     right_stack: gtk4::Stack,
     lyrics_scroller: gtk4::ScrolledWindow,
@@ -573,6 +629,21 @@ impl MediaViews {
         title_box.append(&title_label);
         title_box.append(&artist_label);
 
+        let title_actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
+        title_actions.set_valign(gtk4::Align::Start);
+        title_actions.set_halign(gtk4::Align::End);
+
+        let player_btn = gtk4::Button::from_icon_name("media-playlist-shuffle-symbolic");
+        player_btn.add_css_class("media-lyrics-btn");
+        player_btn.set_valign(gtk4::Align::Start);
+        player_btn.set_halign(gtk4::Align::End);
+        player_btn.set_visible(false);
+        player_btn.set_tooltip_text(Some("Switch active player"));
+        {
+            let b = backend.clone();
+            player_btn.connect_clicked(move |_| b.send(MediaCommand::CyclePlayer));
+        }
+
         let lyrics_btn = gtk4::ToggleButton::new();
         lyrics_btn.set_icon_name("audio-input-microphone-symbolic");
         lyrics_btn.add_css_class("media-lyrics-btn");
@@ -581,8 +652,11 @@ impl MediaViews {
         lyrics_btn.set_sensitive(false);
         lyrics_btn.set_tooltip_text(Some("Lyrics"));
 
+        title_actions.append(&player_btn);
+        title_actions.append(&lyrics_btn);
+
         title_row.append(&title_box);
-        title_row.append(&lyrics_btn);
+        title_row.append(&title_actions);
 
         let controls = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         controls.set_halign(gtk4::Align::Center);
@@ -853,6 +927,7 @@ impl MediaViews {
             prev_btn,
             play_btn,
             next_btn,
+            player_btn,
             lyrics_btn,
             right_stack,
             lyrics_scroller,
@@ -922,6 +997,7 @@ impl MediaViews {
             self.prev_btn.set_sensitive(false);
             self.play_btn.set_sensitive(false);
             self.next_btn.set_sensitive(false);
+            self.player_btn.set_visible(false);
             self.lyrics_btn.set_sensitive(false);
             self.pos_label.set_text("0:00");
             self.len_label.set_text("0:00");
@@ -945,6 +1021,7 @@ impl MediaViews {
         self.prev_btn.set_sensitive(true);
         self.play_btn.set_sensitive(true);
         self.next_btn.set_sensitive(true);
+        self.player_btn.set_visible(snap.player_count > 1);
 
         // Trigger background lrclib.net lookup when track changes.
         let lyrics_key = format!("{}|{}", snap.title, snap.artist);

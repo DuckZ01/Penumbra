@@ -41,18 +41,23 @@ impl ShelfViews {
         page.set_vexpand(true);
         page.set_hexpand(true);
 
-        // Top mini-bar inside shelf: item count + Clear button.
-        let top_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        // Top mini-bar inside shelf: item count + Paste + Clear buttons.
+        let top_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         let count_label = gtk4::Label::new(Some("Drop files, images, or text onto the notch"));
         count_label.add_css_class("shelf-hint");
         count_label.set_halign(gtk4::Align::Start);
         count_label.set_hexpand(true);
+
+        let paste_btn = gtk4::Button::with_label("Paste");
+        paste_btn.add_css_class("pill-btn");
+        paste_btn.set_tooltip_text(Some("Park copied file, image, or text from clipboard"));
 
         let clear_btn = gtk4::Button::with_label("Clear");
         clear_btn.add_css_class("pill-btn");
         clear_btn.set_visible(false);
 
         top_bar.append(&count_label);
+        top_bar.append(&paste_btn);
         top_bar.append(&clear_btn);
         page.append(&top_bar);
 
@@ -148,6 +153,26 @@ impl ShelfViews {
             convert_box,
             on_drag_out_done: Rc::new(RefCell::new(None)),
         };
+
+        // Wire Paste button (parks copied file, image/screenshot, or text from clipboard).
+        {
+            let v = views.clone();
+            let content_stack = content_stack.clone();
+            paste_btn.connect_clicked(move |_| {
+                let pasted = paste_from_clipboard();
+                if pasted.is_empty() {
+                    v.flash_status("Clipboard empty");
+                    return;
+                }
+                let mut label = "Pasted!";
+                for (path, is_temp, kind_msg) in pasted {
+                    v.add_item(path, is_temp);
+                    label = kind_msg;
+                }
+                v.rebuild_list(&content_stack);
+                v.flash_status(label);
+            });
+        }
 
         // Wire Clear button.
         {
@@ -637,4 +662,93 @@ fn is_image_path(path: &Path) -> bool {
         ext.to_ascii_lowercase().as_str(),
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg"
     )
+}
+
+/// Reads the Wayland clipboard via `wl-paste` and returns `(path, is_temp, status_msg)` items.
+fn paste_from_clipboard() -> Vec<(PathBuf, bool, &'static str)> {
+    let Ok(types_out) = Command::new("wl-paste").arg("--list-types").output() else {
+        return Vec::new();
+    };
+    if !types_out.status.success() {
+        return Vec::new();
+    }
+    let types = String::from_utf8_lossy(&types_out.stdout);
+
+    // 1. Copied local files (`text/uri-list`).
+    if types.lines().any(|t| t.trim() == "text/uri-list") {
+        if let Ok(out) = Command::new("wl-paste")
+            .args(["--type", "text/uri-list"])
+            .output()
+            && out.status.success()
+        {
+            let mut results = Vec::new();
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let trimmed = line.trim();
+                if let Some(raw_path) = trimmed.strip_prefix("file://") {
+                    let decoded = percent_decode_uri(raw_path);
+                    let p = PathBuf::from(decoded);
+                    if p.exists() {
+                        results.push((p, false, "Pasted file!"));
+                    }
+                }
+            }
+            if !results.is_empty() {
+                return results;
+            }
+        }
+    }
+
+    // 2. Copied image or screenshot (`image/png`, `image/jpeg`, `image/webp`).
+    for (mime, ext) in [
+        ("image/png", "png"),
+        ("image/jpeg", "jpg"),
+        ("image/webp", "webp"),
+    ] {
+        if types.lines().any(|t| t.trim() == mime) {
+            if let Ok(out) = Command::new("wl-paste").args(["--type", mime]).output()
+                && out.status.success()
+                && !out.stdout.is_empty()
+                && let Some(mut path) = shelf_temp_dir()
+            {
+                path.push(format!("clip-{}.{ext}", unique_stamp()));
+                if fs::write(&path, &out.stdout).is_ok() {
+                    return vec![(path, true, "Pasted image!")];
+                }
+            }
+        }
+    }
+
+    // 3. Copied plain text snippet.
+    if let Ok(out) = Command::new("wl-paste").arg("--no-newline").output()
+        && out.status.success()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        if !text.trim().is_empty()
+            && let Some(path) = save_temp_text(&text)
+        {
+            return vec![(path, true, "Pasted snippet!")];
+        }
+    }
+
+    Vec::new()
+}
+
+fn percent_decode_uri(input: &str) -> String {
+    let mut out = Vec::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                && let Ok(val) = u8::from_str_radix(hex, 16)
+            {
+                out.push(val);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }

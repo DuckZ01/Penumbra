@@ -1,8 +1,11 @@
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::cell::RefCell;
-use std::process::Command;
+use std::f32::consts::PI;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 struct TimerState {
@@ -406,6 +409,7 @@ impl TimerViews {
                     v.sync_ui();
                 }
                 if just_finished {
+                    play_finish_chime();
                     let _ = Command::new("notify-send")
                         .args(["Penumbra Timer", "Time's up!"])
                         .spawn();
@@ -506,4 +510,55 @@ fn format_mmss_tenth(ms: u64) -> String {
     let secs = total_secs % 60;
     let mins = total_secs / 60;
     format!("{mins:02}:{secs:02}.{tenths}")
+}
+
+/// Plays a soft, warm two-note bell chime via PipeWire (`pw-cat -p`) on a background thread.
+fn play_finish_chime() {
+    thread::spawn(|| {
+        const SR: usize = 48_000;
+        let total_samples = (SR as f32 * 0.95) as usize;
+        let mut bytes = Vec::with_capacity(total_samples * 4);
+
+        // Two gentle overlapping harmonic bell strikes: E5 (659.25 Hz) -> B5 (987.77 Hz).
+        let notes: [(f32, f32, f32); 2] = [
+            (0.00, 659.25, 0.22),
+            (0.18, 987.77, 0.24),
+        ];
+
+        for i in 0..total_samples {
+            let t = i as f32 / SR as f32;
+            let mut sample = 0.0f32;
+            for &(start, freq, amp) in &notes {
+                if t >= start {
+                    let dt = t - start;
+                    let attack = (dt / 0.008).min(1.0);
+                    let env = attack * (-dt * 4.8).exp();
+                    let fundamental = (2.0 * PI * freq * dt).sin();
+                    let overtone = 0.28 * (2.0 * PI * (freq * 2.0) * dt).sin() * (-dt * 3.0).exp();
+                    sample += amp * env * (fundamental + overtone);
+                }
+            }
+            bytes.extend_from_slice(&sample.clamp(-0.9, 0.9).to_le_bytes());
+        }
+
+        if let Ok(mut child) = Command::new("pw-cat")
+            .args([
+                "-p",
+                "--raw",
+                "--format=f32",
+                "--rate=48000",
+                "--channels=1",
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(&bytes);
+            }
+            let _ = child.wait();
+        }
+    });
 }
