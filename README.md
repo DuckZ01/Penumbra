@@ -1,8 +1,8 @@
 # Penumbra
 
-A native Wayland Dynamic Island for Apple Silicon MacBooks running Linux.
+A native Wayland Dynamic Island for Linux — works on any desktop or laptop (`x86_64` & `aarch64`), with built-in notch fitting for Apple Silicon MacBooks.
 
-Penumbra hugs the physical notch cutout (falling back to a top-center pill on non-notched displays), staying invisible when idle and expanding smoothly on hover or drag-over into a modular utility hub.
+On notched MacBooks, Penumbra hugs the physical notch cutout seamlessly. On non-notched displays, it works either as a sleek top-center floating pill or an auto-hiding top-edge drawer that slides down smoothly on hover or drag-over.
 
 <p align="center">
   <img src="assets/media.jpg" width="49%" alt="Penumbra Media Player" />
