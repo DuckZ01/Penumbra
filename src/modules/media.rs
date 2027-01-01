@@ -549,23 +549,38 @@ impl MediaViews {
         right_col.set_vexpand(true);
         right_col.set_valign(gtk4::Align::Center);
 
+        let title_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        title_row.set_hexpand(true);
+        title_row.set_valign(gtk4::Align::Start);
+
         let title_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-        title_box.set_valign(gtk4::Align::Start);
+        title_box.set_hexpand(true);
+        title_box.set_valign(gtk4::Align::Center);
 
         let title_label = gtk4::Label::new(Some("Nothing Playing"));
         title_label.add_css_class("media-title");
         title_label.set_halign(gtk4::Align::Start);
         title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        title_label.set_max_width_chars(24);
+        title_label.set_max_width_chars(22);
 
         let artist_label = gtk4::Label::new(Some("Play music or a video to control it here"));
         artist_label.add_css_class("media-artist");
         artist_label.set_halign(gtk4::Align::Start);
         artist_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        artist_label.set_max_width_chars(28);
+        artist_label.set_max_width_chars(26);
 
         title_box.append(&title_label);
         title_box.append(&artist_label);
+
+        let lyrics_btn = gtk4::ToggleButton::new();
+        lyrics_btn.set_icon_name("audio-input-microphone-symbolic");
+        lyrics_btn.add_css_class("media-lyrics-btn");
+        lyrics_btn.set_valign(gtk4::Align::Start);
+        lyrics_btn.set_halign(gtk4::Align::End);
+        lyrics_btn.set_tooltip_text(Some("Lyrics"));
+
+        title_row.append(&title_box);
+        title_row.append(&lyrics_btn);
 
         let controls = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         controls.set_halign(gtk4::Align::Center);
@@ -587,17 +602,9 @@ impl MediaViews {
         next_btn.set_valign(gtk4::Align::Center);
         next_btn.set_halign(gtk4::Align::Center);
 
-        let lyrics_btn = gtk4::ToggleButton::new();
-        lyrics_btn.set_icon_name("audio-input-microphone-symbolic");
-        lyrics_btn.add_css_class("media-lyrics-btn");
-        lyrics_btn.set_valign(gtk4::Align::Center);
-        lyrics_btn.set_halign(gtk4::Align::Center);
-        lyrics_btn.set_tooltip_text(Some("Lyrics"));
-
         controls.append(&prev_btn);
         controls.append(&play_btn);
         controls.append(&next_btn);
-        controls.append(&lyrics_btn);
 
         // Scrub bar row.
         let scrub_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -646,7 +653,7 @@ impl MediaViews {
         bottom_bars.append(&scrub_row);
         bottom_bars.append(&vol_row);
 
-        right_col.append(&title_box);
+        right_col.append(&title_row);
         right_col.append(&controls);
         right_col.append(&bottom_bars);
 
