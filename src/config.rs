@@ -11,6 +11,8 @@ pub enum ModuleId {
     Camera,
     Notes,
     Clipboard,
+    Checklist,
+    ColorPicker,
     Menu,
     Settings,
 }
@@ -24,6 +26,8 @@ impl ModuleId {
             Self::Camera => "camera",
             Self::Notes => "notes",
             Self::Clipboard => "clipboard",
+            Self::Checklist => "checklist",
+            Self::ColorPicker => "colorpicker",
             Self::Menu => "menu",
             Self::Settings => "settings",
         }
@@ -37,6 +41,8 @@ impl ModuleId {
             Self::Camera => "Camera",
             Self::Notes => "Notes",
             Self::Clipboard => "Clipboard",
+            Self::Checklist => "Checklist",
+            Self::ColorPicker => "Color Picker",
             Self::Menu => "Apps",
             Self::Settings => "Settings",
         }
@@ -61,7 +67,7 @@ impl Default for NotchOverride {
             width: 200,
             height: 36,
             top_offset: 0,
-            expanded_width: 440,
+            expanded_width: 455,
             expanded_height: 215,
         }
     }
@@ -106,8 +112,10 @@ impl Config {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(contents) = fs::read_to_string(&path)
-            && let Ok(cfg) = toml::from_str::<Config>(&contents)
+            && let Ok(mut cfg) = toml::from_str::<Config>(&contents)
         {
+            cfg.notch_override.expanded_width = cfg.notch_override.expanded_width.clamp(455, 520);
+            cfg.notch_override.expanded_height = cfg.notch_override.expanded_height.clamp(215, 300);
             return cfg;
         }
         let cfg = Self::default();

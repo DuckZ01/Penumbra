@@ -1,6 +1,8 @@
 pub mod audio;
 pub mod camera;
+pub mod checklist;
 pub mod clipboard;
+pub mod colorpicker;
 pub mod hud;
 pub mod media;
 pub mod notes;

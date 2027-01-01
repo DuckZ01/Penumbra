@@ -671,6 +671,96 @@ scale.media-scrub:active slider {
     color: #ffffff;
 }
 
+/* Checklist */
+entry.todo-entry {
+    background: #0d0d0d;
+    color: #f4f4f6;
+    border: none;
+    border-radius: 10px;
+    padding: 4px 10px;
+    min-height: 28px;
+    font-size: 12px;
+    box-shadow: none;
+    caret-color: @penumbra_accent;
+}
+
+entry.todo-entry:focus-within {
+    outline: 1.5px solid alpha(@penumbra_accent, 0.55);
+    outline-offset: -1.5px;
+}
+
+.todo-row {
+    background: #141414;
+    border-radius: 10px;
+    padding: 5px 8px;
+    min-height: 28px;
+    transition: background-color 140ms ease;
+}
+
+.todo-row:hover {
+    background: #1f1f1f;
+}
+
+checkbutton.todo-check > check {
+    background: #1c1c1c;
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    border-radius: 50%;
+    min-width: 15px;
+    min-height: 15px;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+checkbutton.todo-check > check:checked {
+    background: @penumbra_accent;
+    border-color: @penumbra_accent;
+    color: @penumbra_accent_fg;
+}
+
+.todo-label {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.88);
+}
+
+.todo-label.done {
+    color: rgba(255, 255, 255, 0.36);
+    text-decoration-line: line-through;
+}
+
+.todo-del-btn {
+    background: transparent;
+    color: rgba(255, 255, 255, 0.38);
+    border: none;
+    border-radius: 50%;
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    -gtk-icon-size: 10px;
+    transition: color 140ms ease, background-color 140ms ease;
+}
+
+.todo-del-btn:hover {
+    background: rgba(229, 72, 77, 0.22);
+    color: #ff8080;
+}
+
+/* Color Picker */
+.color-hex-title {
+    font-family: monospace;
+    font-size: 17px;
+    font-weight: 800;
+    color: #ffffff;
+    letter-spacing: 0.6px;
+}
+
+button.color-recent-btn {
+    background: transparent;
+    border: none;
+    padding: 0;
+    min-width: 20px;
+    min-height: 20px;
+    border-radius: 50%;
+}
+
 /* Settings: minimalist switches, sliders, segmented controls, swatches, & bottom fade */
 .scroll-fade-bottom {
     background: linear-gradient(to bottom, rgba(0, 0, 0, 0), #000000);

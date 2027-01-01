@@ -46,9 +46,13 @@ Penumbra sits flush with the physical MacBook notch cutout (and degrades cleanly
   - Scrollable `gtk4::TextView` with 350ms debounced auto-save to `~/.config/penumbra/notes.txt`, Copy/Clear, and `KeyboardMode::OnDemand` only while active.
 - **Clipboard History (`src/modules/clipboard.rs`)**:
   - Event-driven `wl-paste --type text --watch` (0% idle CPU), 12 unique entries, one-click `wl-copy`, styled empty card.
+- **Checklist (`src/modules/checklist.rs`)**:
+  - Persistent daily task list (`~/.config/penumbra/checklist.toml`) with quick-add input (`KeyboardMode::OnDemand`), custom circular accent checkboxes, strikethrough done state, per-row delete, and `Clear Done`.
+- **Color Picker (`src/modules/colorpicker.rs`)**:
+  - Native Wayland screen eyedropper via `niri msg pick-color`, auto-copies picked HEX (`wl-copy`), displays a large live preview swatch + one-click `HEX` / `RGB` / `HSL` copy buttons + persisted 8-color recent palette (`~/.config/penumbra/colors.toml`).
 - **Apps Menu & Settings (`src/island/shell.rs`)**:
-  - Apps Menu: 2×3 grid of borderless `#141414` tiles (`#1f1f1f` hover, `13px` radius).
-  - Settings: lives inside its own internal `ScrolledWindow` + `24px` bottom fade overlay (`scroll-fade-bottom`) so crossfades to/from Settings match every other tab cleanly. Persists live to `~/.config/penumbra/config.toml` across 4 `#0d0d0d` cards + Quit / Reset Settings footer.
+  - Apps Menu: 2×4 grid of borderless `#141414` tiles (`#1f1f1f` hover, `13px` radius).
+  - Settings: lives inside its own internal `ScrolledWindow` + `24px` bottom fade overlay (`scroll-fade-bottom`) so crossfades to/from Settings match every other tab cleanly. Open size sliders enforce safe minimums (`455..=520` width, `215..=300` height). Persists live to `~/.config/penumbra/config.toml` across 4 `#0d0d0d` cards + Quit / Reset Settings footer.
 
 ## UI & Visual Design Rules
 

@@ -3,7 +3,9 @@ use crate::hardware::{FullscreenWatcher, HardwareProfile, NotchGeometry};
 use crate::island::state::{IslandState, SmartContext};
 use crate::modules::audio::AudioVisualizer;
 use crate::modules::camera::CameraViews;
+use crate::modules::checklist::ChecklistViews;
 use crate::modules::clipboard::ClipboardViews;
+use crate::modules::colorpicker::ColorPickerViews;
 use crate::modules::hud::HudViews;
 use crate::modules::media::{MediaBackend, MediaViews};
 use crate::modules::notes::NotesViews;
@@ -77,8 +79,8 @@ impl SharedState {
                 ((nw + extra) as f64, nh as f64)
             }
             IslandState::Expanded => (
-                self.config.notch_override.expanded_width.clamp(320, MAX_CANVAS_WIDTH - 20) as f64,
-                self.config.notch_override.expanded_height.clamp(160, MAX_CANVAS_HEIGHT - 20) as f64,
+                self.config.notch_override.expanded_width.clamp(455, MAX_CANVAS_WIDTH - 20) as f64,
+                self.config.notch_override.expanded_height.clamp(215, MAX_CANVAS_HEIGHT - 20) as f64,
             ),
         }
     }
@@ -192,6 +194,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     let camera_views = CameraViews::build();
     let notes_views = NotesViews::build();
     let clipboard_views = ClipboardViews::build();
+    let checklist_views = ChecklistViews::build();
+    let colorpicker_views = ColorPickerViews::build();
     let hud_views = HudViews::start();
 
     // --- Top bar inside the pill (flanks the physical notch cutout!) ---
@@ -303,7 +307,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             .config
             .notch_override
             .expanded_width
-            .clamp(320, MAX_CANVAS_WIDTH - 20),
+            .clamp(455, MAX_CANVAS_WIDTH - 20),
         -1,
     );
 
@@ -321,6 +325,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     stack.add_named(&camera_views.page, Some("camera"));
     stack.add_named(&notes_views.page, Some("notes"));
     stack.add_named(&clipboard_views.page, Some("clipboard"));
+    stack.add_named(&checklist_views.page, Some("checklist"));
+    stack.add_named(&colorpicker_views.page, Some("colorpicker"));
 
     // Non-propagating clip container kept always visible (at 0x0 + opacity 0 when closed)
     // so GTK never hits a first-layout hitch on frame 1 of opening.
@@ -804,7 +810,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
 }
 
 fn sync_keyboard_mode(window: &gtk4::ApplicationWindow, module: ModuleId) {
-    if module == ModuleId::Notes {
+    if matches!(module, ModuleId::Notes | ModuleId::Checklist) {
         window.set_keyboard_mode(KeyboardMode::OnDemand);
     } else {
         window.set_keyboard_mode(KeyboardMode::None);
@@ -839,6 +845,8 @@ fn build_menu_page(
         (ModuleId::Camera, "camera-web-symbolic", "Camera", 1, 1),
         (ModuleId::Notes, "document-edit-symbolic", "Notes", 0, 2),
         (ModuleId::Clipboard, "edit-paste-symbolic", "Clipboard", 1, 2),
+        (ModuleId::Checklist, "object-select-symbolic", "Checklist", 0, 3),
+        (ModuleId::ColorPicker, "color-select-symbolic", "Color Picker", 1, 3),
     ];
 
     for (module, icon_name, label_text, col, row) in items {
@@ -1005,7 +1013,9 @@ fn build_settings_page(
         (ModuleId::Timer, "Timer"),
         (ModuleId::Camera, "Camera"),
         (ModuleId::Notes, "Notes"),
-        (ModuleId::Clipboard, "Clipboard"),
+        (ModuleId::Clipboard, "Clip"),
+        (ModuleId::Checklist, "Tasks"),
+        (ModuleId::ColorPicker, "Color"),
     ]
     .into_iter()
     .enumerate()
@@ -1028,8 +1038,8 @@ fn build_settings_page(
                 let _ = st.config.save();
             }
         });
-        let col = (idx % 3) as i32;
-        let row = (idx / 3) as i32;
+        let col = (idx % 4) as i32;
+        let row = (idx / 4) as i32;
         seg_grid.attach(&tb, col, row, 1, 1);
         seg_buttons.push((m, tb));
     }
@@ -1154,7 +1164,7 @@ fn build_settings_page(
         "ms",
     ));
 
-    let exp_w_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 340.0, 520.0, 10.0);
+    let exp_w_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 455.0, 520.0, 5.0);
     exp_w_scale.set_value(exp_w as f64);
     exp_w_scale.set_draw_value(false);
     {
@@ -1186,7 +1196,7 @@ fn build_settings_page(
         "px",
     ));
 
-    let exp_h_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 180.0, 300.0, 5.0);
+    let exp_h_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 215.0, 300.0, 5.0);
     exp_h_scale.set_value(exp_h as f64);
     exp_h_scale.set_draw_value(false);
     {
