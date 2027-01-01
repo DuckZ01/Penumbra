@@ -1,6 +1,6 @@
 use gtk4::glib;
 use gtk4::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f32::consts::PI;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -307,6 +307,43 @@ impl TimerViews {
                 }
                 v.sync_ui();
             });
+        }
+
+        // Two-finger horizontal scroll on the timer hero card scrubs seconds smoothly (±1s).
+        {
+            let scroll = gtk4::EventControllerScroll::new(
+                gtk4::EventControllerScrollFlags::HORIZONTAL,
+            );
+            let accum = Rc::new(Cell::new(0.0f64));
+            let v = views.clone();
+            scroll.connect_scroll(move |_, dx, _| {
+                if dx.abs() < 0.005 {
+                    return glib::Propagation::Proceed;
+                }
+                const STEP: f64 = 0.28;
+                let total = accum.get() + dx;
+                let steps = (total / STEP).trunc() as i64;
+                if steps != 0 {
+                    accum.set(total - (steps as f64) * STEP);
+                    {
+                        let mut st = v.state.borrow_mut();
+                        let next = (st.remaining_secs as i64 + steps).clamp(0, 99 * 60) as u64;
+                        st.remaining_secs = next;
+                        if !st.timer_running || next > st.total_secs {
+                            st.total_secs = next;
+                        }
+                        if st.remaining_secs == 0 {
+                            st.timer_running = false;
+                        }
+                        st.timer_finished = false;
+                    }
+                    v.sync_ui();
+                } else {
+                    accum.set(total);
+                }
+                glib::Propagation::Stop
+            });
+            timer_hero.add_controller(scroll);
         }
 
         // Timer Start / Pause & Reset.
