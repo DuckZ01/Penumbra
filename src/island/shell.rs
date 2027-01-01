@@ -338,29 +338,12 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     expanded_clip.set_size_request(0, 0);
     expanded_box.set_visible(true);
 
-    // Overlay a subtle bottom fade gradient mask over `expanded_clip` ONLY when on Settings
-    // so cut-off content looks intentional and clearly hints scrollability.
-    let clip_overlay = gtk4::Overlay::new();
-    clip_overlay.set_child(Some(&expanded_clip));
-
-    let scroll_fade = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    scroll_fade.add_css_class("scroll-fade-bottom");
-    scroll_fade.set_halign(gtk4::Align::Fill);
-    scroll_fade.set_valign(gtk4::Align::End);
-    scroll_fade.set_height_request(24);
-    scroll_fade.set_can_target(false);
-    scroll_fade.set_visible(false);
-    clip_overlay.add_overlay(&scroll_fade);
-
     let menu_page = build_menu_page(
         &shared,
         &window,
         &stack,
         &title_label,
         &camera_views,
-        &expanded_clip,
-        &expanded_box,
-        &scroll_fade,
     );
     stack.add_named(&menu_page, Some("menu"));
 
@@ -379,7 +362,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     stack.add_named(&settings_page, Some("settings"));
 
     expanded_box.append(&stack);
-    pill.append(&clip_overlay);
+    pill.append(&expanded_clip);
 
     canvas.append(&pill);
     window.set_child(Some(&canvas));
@@ -459,21 +442,10 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 title_label.set_text(m.label());
                 camera_views.set_active(m == ModuleId::Camera);
                 sync_keyboard_mode(&window, m);
-                let nh = shared.borrow().base_notch().1;
-                set_clip_scroll_for_module(
-                    &expanded_clip,
-                    &expanded_box,
-                    &scroll_fade,
-                    m,
-                    to_w.round() as i32,
-                    to_h.round() as i32 - nh,
-                );
             } else {
                 // Immediately shut off camera & release keyboard focus when collapsing.
                 camera_views.set_active(false);
                 window.set_keyboard_mode(KeyboardMode::None);
-                scroll_fade.set_visible(false);
-                expanded_clip.set_vscrollbar_policy(gtk4::PolicyType::External);
             }
 
             match next_state {
@@ -499,11 +471,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 IslandState::Expanded => {
                     let target_w = to_w.round() as i32;
                     let nh = shared.borrow().base_notch().1;
-                    let target_ch = if open_mod == Some(ModuleId::Settings) {
-                        -1
-                    } else {
-                        (to_h.round() as i32 - nh).max(100)
-                    };
+                    let target_ch = (to_h.round() as i32 - nh).max(100);
                     expanded_box.set_size_request(target_w, target_ch);
                     pill.remove_css_class("idle");
                     pill.remove_css_class("ambient");
@@ -580,11 +548,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let stack = stack.clone();
         let title_label = title_label.clone();
         let camera_views = camera_views.clone();
-        let expanded_clip = expanded_clip.clone();
-        let expanded_box = expanded_box.clone();
-        let scroll_fade = scroll_fade.clone();
         settings_btn.connect_clicked(move |_| {
-            let (next, tw, tch) = {
+            let next = {
                 let mut st = shared.borrow_mut();
                 let next = if st.active_module == ModuleId::Settings {
                     st.smart_ctx.resolve_open_module(&st.config)
@@ -592,15 +557,12 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     ModuleId::Settings
                 };
                 st.active_module = next;
-                let (tw, th) = st.target_dimensions(IslandState::Expanded);
-                let nh = st.base_notch().1;
-                (next, tw.round() as i32, th.round() as i32 - nh)
+                next
             };
             stack.set_visible_child_name(next.as_stack_name());
             title_label.set_text(next.label());
             camera_views.set_active(next == ModuleId::Camera);
             sync_keyboard_mode(&window, next);
-            set_clip_scroll_for_module(&expanded_clip, &expanded_box, &scroll_fade, next, tw, tch);
         });
     }
 
@@ -611,11 +573,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let stack = stack.clone();
         let title_label = title_label.clone();
         let camera_views = camera_views.clone();
-        let expanded_clip = expanded_clip.clone();
-        let expanded_box = expanded_box.clone();
-        let scroll_fade = scroll_fade.clone();
         menu_btn.connect_clicked(move |_| {
-            let (next, tw, tch) = {
+            let next = {
                 let mut st = shared.borrow_mut();
                 let next = if st.active_module == ModuleId::Menu {
                     st.smart_ctx.resolve_open_module(&st.config)
@@ -623,15 +582,12 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     ModuleId::Menu
                 };
                 st.active_module = next;
-                let (tw, th) = st.target_dimensions(IslandState::Expanded);
-                let nh = st.base_notch().1;
-                (next, tw.round() as i32, th.round() as i32 - nh)
+                next
             };
             stack.set_visible_child_name(next.as_stack_name());
             title_label.set_text(next.label());
             camera_views.set_active(next == ModuleId::Camera);
             sync_keyboard_mode(&window, next);
-            set_clip_scroll_for_module(&expanded_clip, &expanded_box, &scroll_fade, next, tw, tch);
         });
     }
 
@@ -860,35 +816,12 @@ fn set_clip_exact_size(clip: &gtk4::ScrolledWindow, w: i32, h: i32) {
     clip.set_size_request(w.max(0), h.max(0));
 }
 
-fn set_clip_scroll_for_module(
-    clip: &gtk4::ScrolledWindow,
-    expanded_box: &gtk4::Box,
-    scroll_fade: &gtk4::Box,
-    module: ModuleId,
-    target_w: i32,
-    target_content_h: i32,
-) {
-    if module == ModuleId::Settings {
-        expanded_box.set_size_request(target_w, -1);
-        clip.set_vscrollbar_policy(gtk4::PolicyType::Automatic);
-        scroll_fade.set_visible(true);
-    } else {
-        expanded_box.set_size_request(target_w, target_content_h.max(100));
-        clip.set_vscrollbar_policy(gtk4::PolicyType::External);
-        clip.vadjustment().set_value(0.0);
-        scroll_fade.set_visible(false);
-    }
-}
-
 fn build_menu_page(
     shared: &Rc<RefCell<SharedState>>,
     window: &gtk4::ApplicationWindow,
     stack: &gtk4::Stack,
     title_label: &gtk4::Label,
     camera_views: &CameraViews,
-    expanded_clip: &gtk4::ScrolledWindow,
-    expanded_box: &gtk4::Box,
-    scroll_fade: &gtk4::Box,
 ) -> gtk4::Box {
     let grid = gtk4::Grid::new();
     grid.set_row_spacing(8);
@@ -946,22 +879,12 @@ fn build_menu_page(
         let stack = stack.clone();
         let title_label = title_label.clone();
         let camera_views = camera_views.clone();
-        let expanded_clip = expanded_clip.clone();
-        let expanded_box = expanded_box.clone();
-        let scroll_fade = scroll_fade.clone();
         btn.connect_clicked(move |_| {
-            let (tw, tch) = {
-                let mut st = shared.borrow_mut();
-                st.active_module = module;
-                let (tw, th) = st.target_dimensions(IslandState::Expanded);
-                let nh = st.base_notch().1;
-                (tw.round() as i32, th.round() as i32 - nh)
-            };
+            shared.borrow_mut().active_module = module;
             stack.set_visible_child_name(module.as_stack_name());
             title_label.set_text(module.label());
             camera_views.set_active(module == ModuleId::Camera);
             sync_keyboard_mode(&window, module);
-            set_clip_scroll_for_module(&expanded_clip, &expanded_box, &scroll_fade, module, tw, tch);
         });
 
         grid.attach(&btn, col, row, 1, 1);
@@ -1245,11 +1168,13 @@ fn build_settings_page(
             let mut st = shared.borrow_mut();
             st.config.notch_override.expanded_width = w;
             let _ = st.config.save();
-            expanded_box.set_size_request(w, -1);
+            let h = st.current_height.round() as i32;
+            let nh = st.base_notch().1;
+            let ch = (h - nh).max(100);
+            expanded_box.set_size_request(w, ch);
             if st.island_state == IslandState::Expanded {
                 st.current_width = w as f64;
-                let h = st.current_height.round() as i32;
-                let nh = st.base_notch().1;
+                st.target_width = w as f64;
                 set_clip_exact_size(&expanded_clip, w, (h - nh).max(0));
                 pill.set_size_request(w, h);
             }
@@ -1269,6 +1194,7 @@ fn build_settings_page(
         let shared = shared.clone();
         let pill = pill.clone();
         let expanded_clip = expanded_clip.clone();
+        let expanded_box = expanded_box.clone();
         let media_views = media_views.clone();
         exp_h_scale.connect_value_changed(move |sc| {
             let h = sc.value().round() as i32;
@@ -1277,10 +1203,11 @@ fn build_settings_page(
             let _ = st.config.save();
             let nh = st.base_notch().1;
             let ch = (h - nh).max(0);
+            let w = st.current_width.round() as i32;
+            expanded_box.set_size_request(w, ch.max(100));
             media_views.update_for_content_height(ch);
             if st.island_state == IslandState::Expanded {
                 st.current_height = h as f64;
-                let w = st.current_width.round() as i32;
                 set_clip_exact_size(&expanded_clip, w, ch);
                 pill.set_size_request(w, h);
             }
@@ -1443,7 +1370,34 @@ fn build_settings_page(
     footer_row.append(&reset_all_btn);
     vbox.append(&footer_row);
 
-    vbox
+    let scroller = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .propagate_natural_width(false)
+        .propagate_natural_height(false)
+        .vexpand(true)
+        .hexpand(true)
+        .child(&vbox)
+        .build();
+
+    let scroll_fade = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    scroll_fade.add_css_class("scroll-fade-bottom");
+    scroll_fade.set_halign(gtk4::Align::Fill);
+    scroll_fade.set_valign(gtk4::Align::End);
+    scroll_fade.set_height_request(24);
+    scroll_fade.set_can_target(false);
+
+    let overlay = gtk4::Overlay::new();
+    overlay.set_vexpand(true);
+    overlay.set_hexpand(true);
+    overlay.set_child(Some(&scroller));
+    overlay.add_overlay(&scroll_fade);
+
+    let wrapper = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    wrapper.set_vexpand(true);
+    wrapper.set_hexpand(true);
+    wrapper.append(&overlay);
+    wrapper
 }
 
 fn settings_card() -> gtk4::Box {
