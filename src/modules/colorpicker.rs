@@ -1,7 +1,7 @@
 use gtk4::glib;
 use gtk4::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -77,7 +77,7 @@ impl Rgb {
         format!("{h}° {s}% {l}%")
     }
 
-    fn contrast_on_black(&self) -> f64 {
+    fn relative_luminance(&self) -> f64 {
         let lin = |c: u8| {
             let v = c as f64 / 255.0;
             if v <= 0.03928 {
@@ -86,8 +86,23 @@ impl Rgb {
                 ((v + 0.055) / 1.055).powf(2.4)
             }
         };
-        let l = 0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b);
-        (l + 0.05) / 0.05
+        0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
+    }
+
+    fn contrast_on_black(&self) -> f64 {
+        (self.relative_luminance() + 0.05) / 0.05
+    }
+
+    fn contrast_on_white(&self) -> f64 {
+        1.05 / (self.relative_luminance() + 0.05)
+    }
+
+    fn contrast_summary(&self) -> String {
+        format!(
+            "{:.1}:1 black · {:.1}:1 white",
+            self.contrast_on_black(),
+            self.contrast_on_white()
+        )
     }
 }
 
@@ -198,10 +213,7 @@ impl ColorPickerViews {
         apply_tabular_nums(&hex_label);
         hex_label.set_halign(gtk4::Align::Start);
 
-        let status_label = gtk4::Label::new(Some(&format!(
-            "{:.1}:1 on black",
-            initial.contrast_on_black()
-        )));
+        let status_label = gtk4::Label::new(Some(&initial.contrast_summary()));
         status_label.add_css_class("color-status");
         apply_tabular_nums(&status_label);
         status_label.set_halign(gtk4::Align::Start);
@@ -229,9 +241,12 @@ impl ColorPickerViews {
         copy_row.set_homogeneous(false);
         copy_row.set_hexpand(true);
 
-        let (copy_hex_btn, hex_val_label) = build_format_chip("HEX", &initial.hex().to_uppercase());
-        let (copy_rgb_btn, rgb_val_label) = build_format_chip("RGB", &initial.rgb_compact());
-        let (copy_hsl_btn, hsl_val_label) = build_format_chip("HSL", &initial.hsl_compact());
+        let (copy_hex_btn, hex_tag_label, hex_val_label) =
+            build_format_chip("HEX", &initial.hex().to_uppercase());
+        let (copy_rgb_btn, rgb_tag_label, rgb_val_label) =
+            build_format_chip("RGB", &initial.rgb_compact());
+        let (copy_hsl_btn, hsl_tag_label, hsl_val_label) =
+            build_format_chip("HSL", &initial.hsl_compact());
         copy_hex_btn.set_hexpand(true);
         copy_rgb_btn.set_hexpand(true);
         copy_hsl_btn.set_hexpand(true);
@@ -318,31 +333,43 @@ impl ColorPickerViews {
             });
         }
 
-        // Wire Copy HEX / RGB / HSL buttons.
+        // Wire Copy HEX / RGB / HSL buttons with tactile per-chip `COPIED` flash.
         {
             let v = views.clone();
+            let btn_cb = copy_hex_btn.clone();
+            let tag_cb = hex_tag_label.clone();
+            let seq = Rc::new(Cell::new(0u64));
             copy_hex_btn.connect_clicked(move |_| {
                 let s = v.current.borrow().hex();
                 if copy_to_clipboard(&s) {
                     v.flash_status(&format!("Copied {s}"));
+                    flash_chip(&btn_cb, &tag_cb, "HEX", &seq);
                 }
             });
         }
         {
             let v = views.clone();
+            let btn_cb = copy_rgb_btn.clone();
+            let tag_cb = rgb_tag_label.clone();
+            let seq = Rc::new(Cell::new(0u64));
             copy_rgb_btn.connect_clicked(move |_| {
                 let s = v.current.borrow().rgb_css();
                 if copy_to_clipboard(&s) {
                     v.flash_status(&format!("Copied {s}"));
+                    flash_chip(&btn_cb, &tag_cb, "RGB", &seq);
                 }
             });
         }
         {
             let v = views.clone();
+            let btn_cb = copy_hsl_btn.clone();
+            let tag_cb = hsl_tag_label.clone();
+            let seq = Rc::new(Cell::new(0u64));
             copy_hsl_btn.connect_clicked(move |_| {
                 let s = v.current.borrow().hsl_css();
                 if copy_to_clipboard(&s) {
                     v.flash_status(&format!("Copied {s}"));
+                    flash_chip(&btn_cb, &tag_cb, "HSL", &seq);
                 }
             });
         }
@@ -361,10 +388,11 @@ impl ColorPickerViews {
     }
 
     fn apply_glow(&self, rgb: Rgb) {
-        // `closest-side` ensures the radial glow fades cleanly to 0 before touching any box edge.
+        // Elliptical Media-style ambient wash centered along the swatch's right edge so the
+        // picked color blooms softly across the readout/chips while fading cleanly to 0 before any edge.
+        let (r, g, b) = (rgb.r, rgb.g, rgb.b);
         let css = format!(
-            ".color-card {{\n    background: radial-gradient(circle closest-side at 24% 50%, rgba({}, {}, {}, 0.24) 0%, rgba({}, {}, {}, 0.08) 58%, rgba(0, 0, 0, 0) 100%);\n}}\n",
-            rgb.r, rgb.g, rgb.b, rgb.r, rgb.g, rgb.b
+            ".color-card {{\n    background: radial-gradient(ellipse 46% 50% at 44% 50%, rgba({r}, {g}, {b}, 0.28) 0%, rgba({r}, {g}, {b}, 0.13) 48%, rgba({r}, {g}, {b}, 0.03) 76%, rgba(0, 0, 0, 0) 100%);\n}}\n"
         );
         self.glow_provider.load_from_string(&css);
     }
@@ -376,8 +404,7 @@ impl ColorPickerViews {
         self.hex_val_label.set_text(&hex_up);
         self.rgb_val_label.set_text(&rgb.rgb_compact());
         self.hsl_val_label.set_text(&rgb.hsl_compact());
-        self.status_label
-            .set_text(&format!("{:.1}:1 on black", rgb.contrast_on_black()));
+        self.status_label.set_text(&rgb.contrast_summary());
         self.apply_glow(rgb);
         self.swatch_area.queue_draw();
 
@@ -397,7 +424,7 @@ impl ColorPickerViews {
         let cur = self.current.clone();
         glib::timeout_add_local_once(Duration::from_millis(1800), move || {
             let c = *cur.borrow();
-            lbl.set_text(&format!("{:.1}:1 on black", c.contrast_on_black()));
+            lbl.set_text(&c.contrast_summary());
         });
     }
 
@@ -572,7 +599,7 @@ fn save_colors(recent: &[Rgb]) {
     }
 }
 
-fn build_format_chip(tag: &str, value: &str) -> (gtk4::Button, gtk4::Label) {
+fn build_format_chip(tag: &str, value: &str) -> (gtk4::Button, gtk4::Label, gtk4::Label) {
     let btn = gtk4::Button::new();
     btn.add_css_class("color-chip-btn");
     btn.set_tooltip_text(Some(&format!("Copy {tag}")));
@@ -593,7 +620,29 @@ fn build_format_chip(tag: &str, value: &str) -> (gtk4::Button, gtk4::Label) {
     vbox.append(&tag_lbl);
     vbox.append(&val_lbl);
     btn.set_child(Some(&vbox));
-    (btn, val_lbl)
+    (btn, tag_lbl, val_lbl)
+}
+
+fn flash_chip(
+    btn: &gtk4::Button,
+    tag_lbl: &gtk4::Label,
+    orig_tag: &'static str,
+    seq: &Rc<Cell<u64>>,
+) {
+    let token = seq.get().wrapping_add(1);
+    seq.set(token);
+    btn.add_css_class("copied");
+    tag_lbl.set_text("COPIED");
+
+    let btn_r = btn.clone();
+    let tag_r = tag_lbl.clone();
+    let seq_r = seq.clone();
+    glib::timeout_add_local_once(Duration::from_millis(1100), move || {
+        if seq_r.get() == token {
+            btn_r.remove_css_class("copied");
+            tag_r.set_text(orig_tag);
+        }
+    });
 }
 
 fn apply_tabular_nums(label: &gtk4::Label) {

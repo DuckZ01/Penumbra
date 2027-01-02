@@ -112,10 +112,15 @@ window.penumbra-window *:drop(active) {
 }
 
 .pill-icon-btn:checked {
-    background: @penumbra_ink;
-    border-color: transparent;
-    color: @penumbra_ink_dark;
-    box-shadow: none;
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.34);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.pill-icon-btn:checked:hover {
+    background: rgba(255, 255, 255, 0.28);
+    border-color: rgba(255, 255, 255, 0.42);
 }
 
 .pill-btn {
@@ -141,6 +146,11 @@ window.penumbra-window *:drop(active) {
     background: @penumbra_ink;
     border-color: transparent;
     color: @penumbra_ink_dark;
+}
+
+.pill-btn:disabled {
+    opacity: 0.34;
+    color: rgba(255, 255, 255, 0.65);
 }
 
 /* Apps Menu: 4x2 Control-Center squircle grid */
@@ -368,6 +378,27 @@ scale.media-scrub slider {
 scale.media-scrub:hover slider,
 scale.media-scrub:active slider {
     opacity: 1;
+}
+
+scale.media-scrub.media-vol trough {
+    min-height: 3px;
+    background: rgba(255, 255, 255, 0.09);
+}
+
+scale.media-scrub.media-vol highlight {
+    min-height: 3px;
+    background: rgba(255, 255, 255, 0.48);
+    transition: background-color 140ms ease;
+}
+
+scale.media-scrub.media-vol:hover highlight,
+scale.media-scrub.media-vol:active highlight {
+    background: rgba(255, 255, 255, 0.80);
+}
+
+scale.media-scrub.media-vol slider {
+    min-width: 8px;
+    min-height: 8px;
 }
 
 /* File Shelf */
@@ -675,6 +706,30 @@ button.timer-chip-btn.active {
     background: rgba(255, 184, 108, 0.24);
 }
 
+.timer-start-btn.sw-start-btn {
+    background: rgba(255, 255, 255, 0.15);
+    color: @penumbra_ink;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.timer-start-btn.sw-start-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+}
+
+.timer-start-btn.sw-start-btn.running {
+    background: rgba(255, 184, 108, 0.16);
+    color: @penumbra_amber;
+    border: 1px solid rgba(255, 184, 108, 0.32);
+    box-shadow: none;
+}
+
+.timer-start-btn.sw-start-btn.running:hover {
+    background: rgba(255, 184, 108, 0.24);
+}
+
 .timer-start-btn:disabled {
     background: rgba(255, 255, 255, 0.06);
     color: rgba(255, 255, 255, 0.38);
@@ -948,19 +1003,22 @@ checkbutton.todo-check > check:checked {
 }
 
 .color-pick-btn {
-    background: @penumbra_ink;
-    color: @penumbra_ink_dark;
-    border: none;
+    background: rgba(255, 255, 255, 0.15);
+    color: @penumbra_ink;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
     border-radius: 10px;
     padding: 5px 14px;
     min-height: 32px;
     font-size: 12px;
     font-weight: 700;
-    transition: background-color 140ms ease;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .color-pick-btn:hover {
-    background: #ffffff;
+    background: rgba(255, 255, 255, 0.23);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
 }
 
 button.color-chip-btn {
@@ -975,6 +1033,15 @@ button.color-chip-btn {
 button.color-chip-btn:hover {
     background: rgba(255, 255, 255, 0.11);
     border-color: rgba(255, 255, 255, 0.18);
+}
+
+button.color-chip-btn.copied {
+    background: rgba(50, 215, 107, 0.14);
+    border-color: rgba(50, 215, 107, 0.38);
+}
+
+button.color-chip-btn.copied .color-chip-tag {
+    color: @penumbra_green;
 }
 
 .color-chip-tag {

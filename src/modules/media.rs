@@ -915,7 +915,7 @@ impl MediaViews {
         title_actions.set_valign(gtk4::Align::Start);
         title_actions.set_halign(gtk4::Align::End);
 
-        let player_btn = gtk4::Button::from_icon_name("media-playlist-shuffle-symbolic");
+        let player_btn = gtk4::Button::from_icon_name("object-flip-horizontal-symbolic");
         player_btn.add_css_class("media-lyrics-btn");
         player_btn.set_valign(gtk4::Align::Start);
         player_btn.set_halign(gtk4::Align::End);
@@ -998,6 +998,7 @@ impl MediaViews {
 
         let vol_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 2.0);
         vol_scale.add_css_class("media-scrub");
+        vol_scale.add_css_class("media-vol");
         vol_scale.set_draw_value(false);
         vol_scale.set_hexpand(true);
 
@@ -1011,7 +1012,7 @@ impl MediaViews {
         vol_row.append(&vol_scale);
         vol_row.append(&vol_pct_label);
 
-        let bottom_bars = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        let bottom_bars = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         bottom_bars.set_valign(gtk4::Align::End);
         bottom_bars.append(&scrub_row);
         bottom_bars.append(&vol_row);

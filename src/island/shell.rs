@@ -238,12 +238,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     left_ear.append(&ear_art_frame);
     left_ear.append(&ear_timer_icon);
 
-    // Expanded top-left title (sits left of the physical notch).
-    let title_label = gtk4::Label::new(Some("Media"));
-    title_label.add_css_class("island-title");
-    title_label.set_halign(gtk4::Align::Start);
-    title_label.set_valign(gtk4::Align::Center);
-    title_label.set_visible(false);
+    // Expanded top-left title (sits left of the physical notch, crossfades on change).
+    let title_header = TitleHeader::new("Media");
 
     let notch_spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     notch_spacer.set_hexpand(true);
@@ -304,7 +300,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     }
 
     ambient_row.append(&left_ear);
-    ambient_row.append(&title_label);
+    ambient_row.append(&title_header.container);
     ambient_row.append(&notch_spacer);
     ambient_row.append(&right_ear);
     ambient_row.append(&header_actions);
@@ -354,12 +350,28 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         &shared,
         &window,
         &stack,
-        &title_label,
+        &title_header,
         &settings_btn,
         &menu_btn,
         &camera_views,
+        &timer_views,
     );
     stack.add_named(&menu_page, Some("menu"));
+
+    // Directionally roll the top-left header when toggling Timer <-> Stopwatch.
+    {
+        let shared = shared.clone();
+        let title_header = title_header.clone();
+        timer_views.set_on_mode_changed(move |is_sw| {
+            if shared.borrow().active_module == ModuleId::Timer {
+                // Timer -> Stopwatch rolls gently up (-1.0); Stopwatch -> Timer rolls gently down (+1.0).
+                title_header.set_title_dir(
+                    if is_sw { "Stopwatch" } else { "Timer" },
+                    if is_sw { -1.0 } else { 1.0 },
+                );
+            }
+        });
+    }
 
     let settings_page = build_settings_page(
         app,
@@ -420,10 +432,11 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let right_ear = right_ear.clone();
         let header_actions = header_actions.clone();
         let stack = stack.clone();
-        let title_label = title_label.clone();
+        let title_header = title_header.clone();
         let settings_btn = settings_btn.clone();
         let menu_btn = menu_btn.clone();
         let camera_views = camera_views.clone();
+        let timer_views = timer_views.clone();
         let update_input_region = update_input_region.clone();
 
         Rc::new(move |next_state: IslandState| {
@@ -450,7 +463,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
 
             if let Some(m) = open_mod {
                 stack.set_visible_child_name(m.as_stack_name());
-                title_label.set_text(m.label());
+                title_header.set_title_immediate(module_title(m, &timer_views));
                 sync_header_active(&settings_btn, &menu_btn, m);
                 camera_views.set_active(m == ModuleId::Camera);
                 sync_keyboard_mode(&window, m);
@@ -468,7 +481,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     pill.remove_css_class("ambient");
                     left_ear.set_visible(false);
                     right_ear.set_visible(false);
-                    title_label.set_visible(false);
+                    title_header.set_visible(false);
                     header_actions.set_visible(false);
                 }
                 IslandState::Ambient => {
@@ -477,7 +490,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     pill.add_css_class("ambient");
                     left_ear.set_visible(true);
                     right_ear.set_visible(true);
-                    title_label.set_visible(false);
+                    title_header.set_visible(false);
                     header_actions.set_visible(false);
                 }
                 IslandState::Expanded => {
@@ -490,7 +503,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     pill.add_css_class("expanded");
                     left_ear.set_visible(false);
                     right_ear.set_visible(false);
-                    title_label.set_visible(true);
+                    title_header.set_visible(true);
                     header_actions.set_visible(true);
                 }
             }
@@ -574,10 +587,11 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let shared = shared.clone();
         let window = window.clone();
         let stack = stack.clone();
-        let title_label = title_label.clone();
+        let title_header = title_header.clone();
         let settings_btn_cb = settings_btn.clone();
         let menu_btn_cb = menu_btn.clone();
         let camera_views = camera_views.clone();
+        let timer_views = timer_views.clone();
         settings_btn.connect_clicked(move |_| {
             let next = {
                 let mut st = shared.borrow_mut();
@@ -590,7 +604,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 next
             };
             stack.set_visible_child_name(next.as_stack_name());
-            title_label.set_text(next.label());
+            title_header.set_title(module_title(next, &timer_views));
             sync_header_active(&settings_btn_cb, &menu_btn_cb, next);
             camera_views.set_active(next == ModuleId::Camera);
             sync_keyboard_mode(&window, next);
@@ -602,10 +616,11 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let shared = shared.clone();
         let window = window.clone();
         let stack = stack.clone();
-        let title_label = title_label.clone();
+        let title_header = title_header.clone();
         let settings_btn_cb = settings_btn.clone();
         let menu_btn_cb = menu_btn.clone();
         let camera_views = camera_views.clone();
+        let timer_views = timer_views.clone();
         menu_btn.connect_clicked(move |_| {
             let next = {
                 let mut st = shared.borrow_mut();
@@ -618,7 +633,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 next
             };
             stack.set_visible_child_name(next.as_stack_name());
-            title_label.set_text(next.label());
+            title_header.set_title(module_title(next, &timer_views));
             sync_header_active(&settings_btn_cb, &menu_btn_cb, next);
             camera_views.set_active(next == ModuleId::Camera);
             sync_keyboard_mode(&window, next);
@@ -775,7 +790,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let shared_enter = shared.clone();
         let transition_enter = transition_to.clone();
         let stack_enter = stack.clone();
-        let title_enter = title_label.clone();
+        let title_enter = title_header.clone();
         let settings_enter = settings_btn.clone();
         let menu_enter = menu_btn.clone();
 
@@ -793,7 +808,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     st.island_state == IslandState::Expanded
                 };
                 stack_enter.set_visible_child_name(ModuleId::Shelf.as_stack_name());
-                title_enter.set_text(ModuleId::Shelf.label());
+                title_enter.set_title(ModuleId::Shelf.label());
                 sync_header_active(&settings_enter, &menu_enter, ModuleId::Shelf);
                 if !already_expanded {
                     transition_enter(IslandState::Expanded);
@@ -801,6 +816,60 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
             },
             move || {
                 shared_leave.borrow_mut().smart_ctx.dragging_file = false;
+            },
+        );
+    }
+
+    // Wire Shelf click-to-browse portal file chooser: retracts out of the way (unless pinned)
+    // while browsing, then expands straight back to Shelf once files are picked.
+    {
+        let shared_start = shared.clone();
+        let transition_start = transition_to.clone();
+
+        let shared_done = shared.clone();
+        let transition_done = transition_to.clone();
+        let stack_done = stack.clone();
+        let title_done = title_header.clone();
+        let settings_done = settings_btn.clone();
+        let menu_done = menu_btn.clone();
+        let camera_done = camera_views.clone();
+        let window_done = window.clone();
+
+        shelf_views.set_on_browse_callbacks(
+            move || {
+                let maybe_rest = {
+                    let mut st = shared_start.borrow_mut();
+                    if st.pinned {
+                        None
+                    } else {
+                        if let Some(id) = st.open_timer.take() {
+                            id.remove();
+                        }
+                        if let Some(id) = st.close_timer.take() {
+                            id.remove();
+                        }
+                        Some(st.smart_ctx.resting_state(&st.config))
+                    }
+                };
+                if let Some(rest) = maybe_rest {
+                    transition_start(rest);
+                }
+            },
+            move || {
+                {
+                    let mut st = shared_done.borrow_mut();
+                    if let Some(id) = st.close_timer.take() {
+                        id.remove();
+                    }
+                    st.active_module = ModuleId::Shelf;
+                }
+                transition_done(IslandState::Expanded);
+                shared_done.borrow_mut().active_module = ModuleId::Shelf;
+                stack_done.set_visible_child_name(ModuleId::Shelf.as_stack_name());
+                title_done.set_title_immediate(ModuleId::Shelf.label());
+                sync_header_active(&settings_done, &menu_done, ModuleId::Shelf);
+                camera_done.set_active(false);
+                sync_keyboard_mode(&window_done, ModuleId::Shelf);
             },
         );
     }
@@ -835,7 +904,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let shared_done = shared.clone();
         let transition_done = transition_to.clone();
         let stack_done = stack.clone();
-        let title_done = title_label.clone();
+        let title_done = title_header.clone();
         let settings_done = settings_btn.clone();
         let menu_done = menu_btn.clone();
         let camera_done = camera_views.clone();
@@ -867,7 +936,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                 // Override default view so we land directly on Color Picker with the new swatch.
                 shared_done.borrow_mut().active_module = ModuleId::ColorPicker;
                 stack_done.set_visible_child_name(ModuleId::ColorPicker.as_stack_name());
-                title_done.set_text(ModuleId::ColorPicker.label());
+                title_done.set_title(ModuleId::ColorPicker.label());
                 sync_header_active(&settings_done, &menu_done, ModuleId::ColorPicker);
                 camera_done.set_active(false);
                 sync_keyboard_mode(&window_done, ModuleId::ColorPicker);
@@ -880,7 +949,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
         let shared = shared.clone();
         let window = window.clone();
         let stack = stack.clone();
-        let title_label = title_label.clone();
+        let title_header = title_header.clone();
         let pin_btn = pin_btn.clone();
         let settings_btn = settings_btn.clone();
         let menu_btn = menu_btn.clone();
@@ -982,14 +1051,14 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
                     }
 
                     shared.borrow_mut().active_module = module;
-                    stack.set_visible_child_name(module.as_stack_name());
-                    title_label.set_text(module.label());
-                    sync_header_active(&settings_btn, &menu_btn, module);
-                    camera_views.set_active(module == ModuleId::Camera);
-                    sync_keyboard_mode(&window, module);
                     if let Some(is_sw) = sw_mode {
                         timer_views.set_stopwatch_mode(is_sw);
                     }
+                    stack.set_visible_child_name(module.as_stack_name());
+                    title_header.set_title(module_title(module, &timer_views));
+                    sync_header_active(&settings_btn, &menu_btn, module);
+                    camera_views.set_active(module == ModuleId::Camera);
+                    sync_keyboard_mode(&window, module);
                     Ok(String::new())
                 }
                 IpcCommand::Hud { kind, percent } => {
@@ -1079,6 +1148,152 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     window
 }
 
+#[derive(Clone)]
+struct TitleHeader {
+    container: gtk4::Fixed,
+    lbl_a: gtk4::Label,
+    lbl_b: gtk4::Label,
+    current: Rc<RefCell<String>>,
+    use_a: Rc<std::cell::Cell<bool>>,
+    anim: Rc<RefCell<Option<adw::TimedAnimation>>>,
+}
+
+impl TitleHeader {
+    fn new(initial: &str) -> Self {
+        let container = gtk4::Fixed::new();
+        container.set_overflow(gtk4::Overflow::Hidden);
+        container.set_size_request(132, 24);
+        container.set_halign(gtk4::Align::Start);
+        container.set_valign(gtk4::Align::Center);
+        container.set_visible(false);
+
+        let make_lbl = |text: &str| {
+            let l = gtk4::Label::new(Some(text));
+            l.add_css_class("island-title");
+            l.set_halign(gtk4::Align::Start);
+            l.set_valign(gtk4::Align::Center);
+            l.set_size_request(130, 24);
+            l.set_xalign(0.0);
+            l
+        };
+
+        let lbl_a = make_lbl(initial);
+        let lbl_b = make_lbl(initial);
+        lbl_b.set_visible(false);
+        lbl_b.set_opacity(0.0);
+
+        container.put(&lbl_a, 0.0, 0.0);
+        container.put(&lbl_b, 0.0, 0.0);
+
+        Self {
+            container,
+            lbl_a,
+            lbl_b,
+            current: Rc::new(RefCell::new(initial.to_string())),
+            use_a: Rc::new(std::cell::Cell::new(true)),
+            anim: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    fn set_visible(&self, visible: bool) {
+        self.container.set_visible(visible);
+    }
+
+    /// Snaps title immediately with zero motion (used when opening from Idle/Ambient).
+    fn set_title_immediate(&self, title: &str) {
+        let old_anim = self.anim.borrow_mut().take();
+        if let Some(a) = old_anim {
+            a.pause();
+        }
+        *self.current.borrow_mut() = title.to_string();
+        let active = if self.use_a.get() { &self.lbl_a } else { &self.lbl_b };
+        let inactive = if self.use_a.get() { &self.lbl_b } else { &self.lbl_a };
+        active.set_text(title);
+        active.set_opacity(1.0);
+        active.set_visible(true);
+        self.container.move_(active, 0.0, 0.0);
+        inactive.set_visible(false);
+        inactive.set_opacity(0.0);
+    }
+
+    /// Clean vertical slide-and-fade roll (`dir = -1.0` rolls up, `+1.0` rolls down)
+    /// with staggered opacity so old and new text never smear over each other.
+    fn set_title(&self, title: &str) {
+        self.set_title_dir(title, -1.0);
+    }
+
+    fn set_title_dir(&self, title: &str, dir: f64) {
+        if *self.current.borrow() == title {
+            return;
+        }
+        if !self.container.is_visible() {
+            self.set_title_immediate(title);
+            return;
+        }
+        *self.current.borrow_mut() = title.to_string();
+
+        let prev_is_a = self.use_a.get();
+        self.use_a.set(!prev_is_a);
+        let (outgoing, incoming) = if prev_is_a {
+            (self.lbl_a.clone(), self.lbl_b.clone())
+        } else {
+            (self.lbl_b.clone(), self.lbl_a.clone())
+        };
+
+        incoming.set_text(title);
+        incoming.set_opacity(0.0);
+        incoming.set_visible(true);
+        outgoing.set_visible(true);
+
+        const TRAVEL_PX: f64 = 11.0;
+        let container_cb = self.container.clone();
+        let out_cb = outgoing.clone();
+        let in_cb = incoming.clone();
+        let target = adw::CallbackAnimationTarget::new(move |t| {
+            // Outgoing clears quickly (0.0 -> 0.42) so letters never overlap mid-flight.
+            let out_alpha = (1.0 - t * 2.4).clamp(0.0, 1.0);
+            let out_y = dir * TRAVEL_PX * (t * 1.4).min(1.0);
+            out_cb.set_opacity(out_alpha);
+            container_cb.move_(&out_cb, 0.0, out_y);
+
+            // Incoming glides smoothly into place with EaseOutCubic from the opposite edge.
+            let in_alpha = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
+            let in_y = -dir * TRAVEL_PX * (1.0 - t);
+            in_cb.set_opacity(in_alpha);
+            container_cb.move_(&in_cb, 0.0, in_y);
+        });
+
+        let anim = adw::TimedAnimation::new(&self.container, 0.0, 1.0, 210, target);
+        anim.set_easing(adw::Easing::EaseOutCubic);
+        {
+            let out_done = outgoing.clone();
+            let in_done = incoming.clone();
+            let container_done = self.container.clone();
+            anim.connect_done(move |_| {
+                out_done.set_visible(false);
+                out_done.set_opacity(0.0);
+                in_done.set_opacity(1.0);
+                container_done.move_(&in_done, 0.0, 0.0);
+            });
+        }
+
+        // Swap animation out and drop RefMut BEFORE pausing/playing.
+        let old = self.anim.borrow_mut().replace(anim.clone());
+        if let Some(prev) = old {
+            prev.pause();
+        }
+        anim.play();
+    }
+}
+
+fn module_title(module: ModuleId, timer_views: &TimerViews) -> &'static str {
+    if module == ModuleId::Timer && timer_views.is_stopwatch_mode() {
+        "Stopwatch"
+    } else {
+        module.label()
+    }
+}
+
 fn sync_keyboard_mode(window: &gtk4::ApplicationWindow, module: ModuleId) {
     if matches!(module, ModuleId::Notes | ModuleId::Checklist) {
         window.set_keyboard_mode(KeyboardMode::OnDemand);
@@ -1108,10 +1323,11 @@ fn build_menu_page(
     shared: &Rc<RefCell<SharedState>>,
     window: &gtk4::ApplicationWindow,
     stack: &gtk4::Stack,
-    title_label: &gtk4::Label,
+    title_header: &TitleHeader,
     settings_btn: &gtk4::Button,
     menu_btn: &gtk4::Button,
     camera_views: &CameraViews,
+    timer_views: &TimerViews,
 ) -> gtk4::Box {
     let grid = gtk4::Grid::new();
     grid.set_row_spacing(10);
@@ -1173,14 +1389,15 @@ fn build_menu_page(
         let shared = shared.clone();
         let window = window.clone();
         let stack = stack.clone();
-        let title_label = title_label.clone();
+        let title_header = title_header.clone();
         let settings_btn = settings_btn.clone();
         let menu_btn = menu_btn.clone();
         let camera_views = camera_views.clone();
+        let timer_views = timer_views.clone();
         btn.connect_clicked(move |_| {
             shared.borrow_mut().active_module = module;
             stack.set_visible_child_name(module.as_stack_name());
-            title_label.set_text(module.label());
+            title_header.set_title(module_title(module, &timer_views));
             sync_header_active(&settings_btn, &menu_btn, module);
             camera_views.set_active(module == ModuleId::Camera);
             sync_keyboard_mode(&window, module);
@@ -1259,8 +1476,8 @@ fn build_settings_page(
         (ModuleId::Timer, "Timer"),
         (ModuleId::Camera, "Camera"),
         (ModuleId::Notes, "Notes"),
-        (ModuleId::Checklist, "Tasks"),
-        (ModuleId::Clipboard, "Clip"),
+        (ModuleId::Checklist, "Checklist"),
+        (ModuleId::Clipboard, "Clipboard"),
         (ModuleId::ColorPicker, "Color"),
     ]
     .into_iter()
@@ -1313,7 +1530,11 @@ fn build_settings_page(
             let _ = st.config.save();
         });
     }
-    card_toggles.append(&switch_row("Smart overrides (timer / shelf)", &smart_sw));
+    let smart_row = switch_row("Auto-open active timer / parked shelf", &smart_sw);
+    smart_row.set_tooltip_text(Some(
+        "Open a running timer or non-empty file shelf instead of your default view",
+    ));
+    card_toggles.append(&smart_row);
 
     let live_sw = gtk4::Switch::new();
     live_sw.set_active(ambient_ears);
@@ -1325,7 +1546,10 @@ fn build_settings_page(
             let _ = st.config.save();
         });
     }
-    card_toggles.append(&switch_row("Live Activities (waves / timer)", &live_sw));
+    card_toggles.append(&switch_row(
+        "Live Activities (media / timer / stopwatch)",
+        &live_sw,
+    ));
 
     let hud_sw = gtk4::Switch::new();
     hud_sw.set_active(shared.borrow().config.hud_enabled);

@@ -3,12 +3,24 @@ use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use zbus::blocking::{Connection, Proxy};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AddOutcome {
+    Added,
+    Duplicate(u64),
+}
 
 #[derive(Debug, Clone)]
 pub struct ShelfItem {
@@ -28,11 +40,15 @@ pub struct ShelfViews {
     next_id: Rc<RefCell<u64>>,
     list_box: gtk4::Box,
     empty_box: gtk4::Box,
+    add_btn: gtk4::Button,
+    zip_all_btn: gtk4::Button,
     clear_btn: gtk4::Button,
     count_label: gtk4::Label,
     action_bar: gtk4::Box,
     convert_box: gtk4::Box,
     on_drag_out_done: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    on_browse_start: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    on_browse_done: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl ShelfViews {
@@ -50,22 +66,35 @@ impl ShelfViews {
         count_label.set_margin_start(2);
         count_label.set_hexpand(true);
 
+        let add_btn = gtk4::Button::with_label("Add");
+        add_btn.add_css_class("pill-btn");
+        add_btn.set_tooltip_text(Some("Browse and park more files"));
+        add_btn.set_visible(false);
+
         let paste_btn = gtk4::Button::with_label("Paste");
         paste_btn.add_css_class("pill-btn");
         paste_btn.set_tooltip_text(Some("Park copied file, image, or text from clipboard"));
+
+        let zip_all_btn = gtk4::Button::with_label("Zip All");
+        zip_all_btn.add_css_class("pill-btn");
+        zip_all_btn.set_tooltip_text(Some("Archive all parked files into a single zip"));
+        zip_all_btn.set_visible(false);
 
         let clear_btn = gtk4::Button::with_label("Clear");
         clear_btn.add_css_class("pill-btn");
         clear_btn.set_visible(false);
 
         top_bar.append(&count_label);
+        top_bar.append(&add_btn);
         top_bar.append(&paste_btn);
+        top_bar.append(&zip_all_btn);
         top_bar.append(&clear_btn);
         page.append(&top_bar);
 
-        // Empty drop-zone prompt.
+        // Empty drop-zone prompt (clicking opens the native file picker).
         let empty_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         empty_box.add_css_class("shelf-dropzone");
+        empty_box.set_cursor_from_name(Some("pointer"));
         empty_box.set_vexpand(true);
         empty_box.set_valign(gtk4::Align::Fill);
         empty_box.set_halign(gtk4::Align::Fill);
@@ -77,7 +106,7 @@ impl ShelfViews {
         drop_icon.set_valign(gtk4::Align::End);
         drop_icon.set_vexpand(true);
 
-        let drop_lbl = gtk4::Label::new(Some("Drop files to park"));
+        let drop_lbl = gtk4::Label::new(Some("Drop files or click to browse"));
         drop_lbl.add_css_class("shelf-drop-label");
         drop_lbl.set_valign(gtk4::Align::Start);
         drop_lbl.set_vexpand(true);
@@ -147,31 +176,163 @@ impl ShelfViews {
             selected_id: Rc::new(RefCell::new(None)),
             next_id: Rc::new(RefCell::new(1)),
             list_box,
-            empty_box,
+            empty_box: empty_box.clone(),
+            add_btn: add_btn.clone(),
+            zip_all_btn: zip_all_btn.clone(),
             clear_btn: clear_btn.clone(),
             count_label,
             action_bar,
             convert_box,
             on_drag_out_done: Rc::new(RefCell::new(None)),
+            on_browse_start: Rc::new(RefCell::new(None)),
+            on_browse_done: Rc::new(RefCell::new(None)),
         };
+
+        // Shared launcher for the native XDG Desktop Portal file chooser (used by both the
+        // empty drop zone and the top-bar Add button when files are already parked).
+        let browse_in_flight = Arc::new(AtomicBool::new(false));
+        let picked_files_slot: Arc<Mutex<Option<Vec<PathBuf>>>> = Arc::new(Mutex::new(None));
+        let launch_browse: Rc<dyn Fn()> = {
+            let v = views.clone();
+            let in_flight = browse_in_flight.clone();
+            let slot = picked_files_slot.clone();
+            Rc::new(move || {
+                if in_flight.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+                if let Some(cb) = v.on_browse_start.borrow().as_ref() {
+                    cb();
+                }
+                let in_flight_bg = in_flight.clone();
+                let slot_bg = slot.clone();
+                thread::spawn(move || {
+                    let files = pick_files_native();
+                    if !files.is_empty()
+                        && let Ok(mut g) = slot_bg.lock()
+                    {
+                        *g = Some(files);
+                    }
+                    in_flight_bg.store(false, Ordering::Release);
+                });
+            })
+        };
+
+        {
+            let click = gtk4::GestureClick::new();
+            let trigger = launch_browse.clone();
+            click.connect_released(move |_, _, _, _| trigger());
+            empty_box.add_controller(click);
+        }
+        {
+            let trigger = launch_browse.clone();
+            add_btn.connect_clicked(move |_| trigger());
+        }
+
+        // Lightly poll for files returned from the portal file chooser (no-op when idle).
+        {
+            let v = views.clone();
+            let slot = picked_files_slot.clone();
+            let content_stack = content_stack.clone();
+            glib::timeout_add_local(Duration::from_millis(120), move || {
+                let maybe_files = slot.lock().ok().and_then(|mut g| g.take());
+                if let Some(files) = maybe_files {
+                    v.prune_missing();
+                    let mut added = 0usize;
+                    let mut dup_id: Option<u64> = None;
+                    for path in files {
+                        if path.exists() {
+                            match v.add_item(path, false) {
+                                AddOutcome::Added => added += 1,
+                                AddOutcome::Duplicate(id) => dup_id = Some(id),
+                            }
+                        }
+                    }
+                    if added > 0 {
+                        v.rebuild_list(&content_stack);
+                        if dup_id.is_some() {
+                            v.flash_status("Added · skipped duplicates");
+                        }
+                        if let Some(cb) = v.on_browse_done.borrow().as_ref() {
+                            cb();
+                        }
+                    } else if let Some(existing_id) = dup_id {
+                        *v.selected_id.borrow_mut() = Some(existing_id);
+                        v.rebuild_list(&content_stack);
+                        v.flash_status("Already parked");
+                        if let Some(cb) = v.on_browse_done.borrow().as_ref() {
+                            cb();
+                        }
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+
+        // Periodically prune parked items whose underlying file was deleted from the filesystem
+        // (zero syscalls when shelf is empty).
+        {
+            let v = views.clone();
+            glib::timeout_add_local(Duration::from_secs(1), move || {
+                v.prune_missing();
+                glib::ControlFlow::Continue
+            });
+        }
+
+        // Wire Zip All button (archives all parked items into one zip when >1 file is parked).
+        {
+            let v = views.clone();
+            let content_stack = content_stack.clone();
+            zip_all_btn.connect_clicked(move |_| {
+                v.prune_missing();
+                let paths: Vec<PathBuf> = v.items.borrow().iter().map(|it| it.path.clone()).collect();
+                if paths.len() < 2 {
+                    return;
+                }
+                if let Some(zip_path) = zip_all_items_to_temp(&paths) {
+                    v.add_item(zip_path, true);
+                    v.rebuild_list(&content_stack);
+                    v.flash_status("Zipped all!");
+                } else {
+                    v.flash_status("Zip failed");
+                }
+            });
+        }
 
         // Wire Paste button (parks copied file, image/screenshot, or text from clipboard).
         {
             let v = views.clone();
             let content_stack = content_stack.clone();
             paste_btn.connect_clicked(move |_| {
+                v.prune_missing();
                 let pasted = paste_from_clipboard();
                 if pasted.is_empty() {
                     v.flash_status("Clipboard empty");
                     return;
                 }
                 let mut label = "Pasted!";
+                let mut added = 0usize;
+                let mut dup_id: Option<u64> = None;
                 for (path, is_temp, kind_msg) in pasted {
-                    v.add_item(path, is_temp);
-                    label = kind_msg;
+                    match v.add_item(path, is_temp) {
+                        AddOutcome::Added => {
+                            added += 1;
+                            label = kind_msg;
+                        }
+                        AddOutcome::Duplicate(id) => dup_id = Some(id),
+                    }
                 }
-                v.rebuild_list(&content_stack);
-                v.flash_status(label);
+                if added > 0 {
+                    v.rebuild_list(&content_stack);
+                    v.flash_status(if dup_id.is_some() {
+                        "Pasted · skipped duplicates"
+                    } else {
+                        label
+                    });
+                } else if let Some(existing_id) = dup_id {
+                    *v.selected_id.borrow_mut() = Some(existing_id);
+                    v.rebuild_list(&content_stack);
+                    v.flash_status("Already parked");
+                }
             });
         }
 
@@ -195,6 +356,7 @@ impl ShelfViews {
         {
             let v = views.clone();
             copy_path_btn.connect_clicked(move |_| {
+                v.prune_missing();
                 if let Some(item) = v.selected_item() {
                     let s = item.path.to_string_lossy().into_owned();
                     if copy_to_clipboard(&s) {
@@ -209,6 +371,7 @@ impl ShelfViews {
             let v = views.clone();
             let content_stack = content_stack.clone();
             zip_btn.connect_clicked(move |_| {
+                v.prune_missing();
                 let Some(item) = v.selected_item() else {
                     return;
                 };
@@ -231,6 +394,7 @@ impl ShelfViews {
             let v = views.clone();
             let content_stack = content_stack.clone();
             btn.connect_clicked(move |_| {
+                v.prune_missing();
                 let Some(item) = v.selected_item() else {
                     return;
                 };
@@ -252,8 +416,36 @@ impl ShelfViews {
         !self.items.borrow().is_empty()
     }
 
+    /// Removes any parked items whose underlying file/directory no longer exists on disk.
+    pub fn prune_missing(&self) -> bool {
+        let any_missing = self.items.borrow().iter().any(|it| !it.path.exists());
+        if !any_missing {
+            return false;
+        }
+        self.items.borrow_mut().retain(|it| it.path.exists());
+        if let Some(sel) = *self.selected_id.borrow() {
+            let still_exists = self.items.borrow().iter().any(|it| it.id == sel);
+            if !still_exists {
+                *self.selected_id.borrow_mut() = None;
+            }
+        }
+        if let Some(stack) = self.content_stack() {
+            self.rebuild_list(&stack);
+        }
+        true
+    }
+
     pub fn set_on_drag_out_done<F: Fn() + 'static>(&self, cb: F) {
         *self.on_drag_out_done.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    pub fn set_on_browse_callbacks<FStart, FDone>(&self, on_start: FStart, on_done: FDone)
+    where
+        FStart: Fn() + 'static,
+        FDone: Fn() + 'static,
+    {
+        *self.on_browse_start.borrow_mut() = Some(Rc::new(on_start));
+        *self.on_browse_done.borrow_mut() = Some(Rc::new(on_done));
     }
 
     /// Attaches a DropTarget to `target_widget` (the whole island pill) so dragging
@@ -327,14 +519,18 @@ impl ShelfViews {
     }
 
     fn handle_drop_value(&self, value: &glib::Value) -> bool {
-        let mut added_any = false;
+        self.prune_missing();
+        let mut added = 0usize;
+        let mut dup_id: Option<u64> = None;
 
         // 1. Local file(s): store as path references (preferred, zero copy!).
         if let Ok(file_list) = value.get::<gdk::FileList>() {
             for file in file_list.files() {
                 if let Some(path) = file.path() {
-                    self.add_item(path, false);
-                    added_any = true;
+                    match self.add_item(path, false) {
+                        AddOutcome::Added => added += 1,
+                        AddOutcome::Duplicate(id) => dup_id = Some(id),
+                    }
                 }
             }
         }
@@ -342,39 +538,66 @@ impl ShelfViews {
         else if let Ok(texture) = value.get::<gdk::Texture>() {
             if let Some(tmp_path) = save_temp_texture(&texture) {
                 self.add_item(tmp_path, true);
-                added_any = true;
+                added += 1;
             }
         }
         // 3. Dropped text or URI string: if it's a file:// URI use ref, else save temp .txt.
         else if let Ok(text) = value.get::<String>() {
             let trimmed = text.trim();
             if !trimmed.is_empty() {
+                let mut matched_uri = false;
                 if let Some(path_str) = trimmed.strip_prefix("file://") {
-                    let path = PathBuf::from(path_str);
+                    let path = PathBuf::from(percent_decode_uri(path_str));
                     if path.exists() {
-                        self.add_item(path, false);
-                        added_any = true;
+                        matched_uri = true;
+                        match self.add_item(path, false) {
+                            AddOutcome::Added => added += 1,
+                            AddOutcome::Duplicate(id) => dup_id = Some(id),
+                        }
                     }
                 }
-                if !added_any {
+                if !matched_uri {
                     if let Some(tmp_path) = save_temp_text(trimmed) {
                         self.add_item(tmp_path, true);
-                        added_any = true;
+                        added += 1;
                     }
                 }
             }
         }
 
-        if added_any && let Some(stack) = self.content_stack() {
-            self.rebuild_list(&stack);
+        if added > 0 {
+            if let Some(stack) = self.content_stack() {
+                self.rebuild_list(&stack);
+            }
+            if dup_id.is_some() {
+                self.flash_status("Added · skipped duplicates");
+            }
+            return true;
         }
-        added_any
+
+        if let Some(existing_id) = dup_id {
+            *self.selected_id.borrow_mut() = Some(existing_id);
+            if let Some(stack) = self.content_stack() {
+                self.rebuild_list(&stack);
+            }
+            self.flash_status("Already parked");
+            return true;
+        }
+
+        false
     }
 
-    fn add_item(&self, path: PathBuf, is_temp: bool) {
-        // Avoid duplicate references to the exact same path.
-        if !is_temp && self.items.borrow().iter().any(|it| it.path == path) {
-            return;
+    fn add_item(&self, path: PathBuf, is_temp: bool) -> AddOutcome {
+        // Deduplicate local file references (including symlinks pointing to the same file).
+        if !is_temp {
+            if let Some(existing) = self
+                .items
+                .borrow()
+                .iter()
+                .find(|it| !it.is_temp && same_file_path(&it.path, &path))
+            {
+                return AddOutcome::Duplicate(existing.id);
+            }
         }
         let id = {
             let mut n = self.next_id.borrow_mut();
@@ -393,6 +616,7 @@ impl ShelfViews {
             display_name,
             is_temp,
         });
+        AddOutcome::Added
     }
 
     fn remove_item(&self, id: u64) {
@@ -427,6 +651,8 @@ impl ShelfViews {
         if snapshot.is_empty() {
             *self.selected_id.borrow_mut() = None;
             stack.set_visible_child_name("empty");
+            self.add_btn.set_visible(false);
+            self.zip_all_btn.set_visible(false);
             self.clear_btn.set_visible(false);
             self.action_bar.set_visible(false);
             self.count_label.set_text("0 parked");
@@ -434,6 +660,8 @@ impl ShelfViews {
         }
 
         stack.set_visible_child_name("items");
+        self.add_btn.set_visible(true);
+        self.zip_all_btn.set_visible(snapshot.len() > 1);
         self.clear_btn.set_visible(true);
         self.count_label
             .set_text(&format!("{} parked", snapshot.len()));
@@ -537,7 +765,12 @@ impl ShelfViews {
         let drag_source = gtk4::DragSource::new();
         drag_source.set_actions(gdk::DragAction::COPY);
         let drag_path = item.path.clone();
+        let drag_views = self.clone();
         drag_source.connect_prepare(move |_, _, _| {
+            if !drag_path.exists() {
+                drag_views.prune_missing();
+                return None;
+            }
             let file = gio::File::for_path(&drag_path);
             let file_list = gdk::FileList::from_array(&[file]);
             Some(gdk::ContentProvider::for_value(&file_list.to_value()))
@@ -629,6 +862,37 @@ fn zip_item_to_temp(src: &Path) -> Option<PathBuf> {
     }
 }
 
+fn zip_all_items_to_temp(paths: &[PathBuf]) -> Option<PathBuf> {
+    if paths.is_empty() {
+        return None;
+    }
+    let mut out = shelf_temp_dir()?;
+    out.push(format!("shelf-{}.zip", unique_stamp() % 100_000));
+
+    let mut cmd = Command::new("bsdtar");
+    cmd.args(["-a", "-cf"]).arg(&out);
+    let mut added = 0usize;
+    for path in paths {
+        if let (Some(parent), Some(base)) = (path.parent(), path.file_name()) {
+            cmd.arg("-C").arg(parent).arg(base);
+            added += 1;
+        }
+    }
+    if added == 0 {
+        return None;
+    }
+    let status = cmd
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?;
+    if status.success() && out.exists() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
 fn convert_image_to_temp(src: &Path, ext: &str) -> Option<PathBuf> {
     let stem = src.file_stem()?.to_string_lossy();
     let mut out = shelf_temp_dir()?;
@@ -646,6 +910,16 @@ fn convert_image_to_temp(src: &Path, ext: &str) -> Option<PathBuf> {
         Some(out)
     } else {
         None
+    }
+}
+
+fn same_file_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
     }
 }
 
@@ -726,6 +1000,94 @@ fn paste_from_clipboard() -> Vec<(PathBuf, bool, &'static str)> {
     }
 
     Vec::new()
+}
+
+/// Opens the native XDG Desktop Portal file chooser (multi-select) directly over D-Bus
+/// with `parent_window = ""`, falling back to `zenity` if the portal is unavailable.
+fn pick_files_native() -> Vec<PathBuf> {
+    if let Some(paths) = run_portal_open_files() {
+        return paths;
+    }
+    run_zenity_open_files().unwrap_or_default()
+}
+
+fn run_portal_open_files() -> Option<Vec<PathBuf>> {
+    let conn = Connection::session().ok()?;
+    let proxy = Proxy::new(
+        &conn,
+        "org.freedesktop.portal.Desktop",
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.FileChooser",
+    )
+    .ok()?;
+
+    let token = format!("penumbra_shelf_{}", unique_stamp());
+    let sender = conn
+        .unique_name()?
+        .as_str()
+        .trim_start_matches(':')
+        .replace('.', "_");
+    let expected_req_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+
+    // Subscribe BEFORE calling OpenFile so a fast portal response can never race past us.
+    let req_proxy = Proxy::new(
+        &conn,
+        "org.freedesktop.portal.Desktop",
+        expected_req_path.as_str(),
+        "org.freedesktop.portal.Request",
+    )
+    .ok()?;
+    let mut signals = req_proxy.receive_signal("Response").ok()?;
+
+    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
+    options.insert("multiple", Value::Bool(true));
+    options.insert("handle_token", Value::Str(token.as_str().into()));
+
+    let _req_handle: OwnedObjectPath = proxy
+        .call("OpenFile", &("", "Park files in Penumbra", options))
+        .ok()?;
+
+    let msg = signals.next()?;
+    let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize().ok()?;
+    if code != 0 {
+        // User cancelled the dialog cleanly; do not fall back to zenity.
+        return Some(Vec::new());
+    }
+
+    let uris_val = results.get("uris")?;
+    let uris: Vec<String> = uris_val.try_clone().ok()?.try_into().ok()?;
+    let paths = uris
+        .into_iter()
+        .filter_map(|uri| {
+            let raw = uri.strip_prefix("file://")?;
+            let path = PathBuf::from(percent_decode_uri(raw));
+            path.exists().then_some(path)
+        })
+        .collect();
+    Some(paths)
+}
+
+fn run_zenity_open_files() -> Option<Vec<PathBuf>> {
+    let out = Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--multiple",
+            "--separator=\n",
+            "--title=Park files in Penumbra",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return Some(Vec::new());
+    }
+    let paths = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+        .collect();
+    Some(paths)
 }
 
 fn percent_decode_uri(input: &str) -> String {

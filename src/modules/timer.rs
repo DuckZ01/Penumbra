@@ -502,6 +502,7 @@ pub struct TimerViews {
     sw_start_btn: gtk4::Button,
     sw_split_btn: gtk4::Button,
     sw_reset_btn: gtk4::Button,
+    on_mode_changed: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>>,
 }
 
 impl TimerViews {
@@ -775,6 +776,7 @@ impl TimerViews {
 
         let sw_start_btn = gtk4::Button::with_label("Start");
         sw_start_btn.add_css_class("timer-start-btn");
+        sw_start_btn.add_css_class("sw-start-btn");
         sw_start_btn.set_hexpand(true);
         sw_start_btn.set_height_request(36);
 
@@ -834,6 +836,7 @@ impl TimerViews {
             sw_start_btn: sw_start_btn.clone(),
             sw_split_btn: sw_split_btn.clone(),
             sw_reset_btn: sw_reset_btn.clone(),
+            on_mode_changed: Rc::new(RefCell::new(None)),
         };
 
         {
@@ -847,6 +850,9 @@ impl TimerViews {
             timer_tab_btn.connect_toggled(move |tb| {
                 if tb.is_active() {
                     v.mode_stack.set_visible_child_name("timer");
+                    if let Some(cb) = v.on_mode_changed.borrow().as_ref() {
+                        cb(false);
+                    }
                 }
             });
         }
@@ -855,6 +861,9 @@ impl TimerViews {
             sw_tab_btn.connect_toggled(move |tb| {
                 if tb.is_active() {
                     v.mode_stack.set_visible_child_name("stopwatch");
+                    if let Some(cb) = v.on_mode_changed.borrow().as_ref() {
+                        cb(true);
+                    }
                 }
             });
         }
@@ -1045,6 +1054,10 @@ impl TimerViews {
         st.timer_running || st.sw_running()
     }
 
+    pub fn set_on_mode_changed<F: Fn(bool) + 'static>(&self, cb: F) {
+        *self.on_mode_changed.borrow_mut() = Some(Rc::new(cb));
+    }
+
     pub fn set_stopwatch_mode(&self, stopwatch: bool) {
         if stopwatch {
             self.sw_tab_btn.set_active(true);
@@ -1052,6 +1065,9 @@ impl TimerViews {
         } else {
             self.timer_tab_btn.set_active(true);
             self.mode_stack.set_visible_child_name("timer");
+        }
+        if let Some(cb) = self.on_mode_changed.borrow().as_ref() {
+            cb(stopwatch);
         }
     }
 

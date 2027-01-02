@@ -1,14 +1,18 @@
+use gtk4::cairo;
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
+use std::cell::Cell;
+use std::f64::consts::TAU;
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const FRAME_W: i32 = 320;
 const FRAME_H: i32 = 240;
@@ -24,6 +28,7 @@ struct CameraFrameState {
 #[derive(Clone)]
 pub struct CameraViews {
     pub page: gtk4::Box,
+    stack: gtk4::Stack,
     active: Arc<AtomicBool>,
     retry_flag: Arc<AtomicBool>,
 }
@@ -68,12 +73,11 @@ impl CameraViews {
         picture.set_vexpand(true);
         preview_overlay.set_child(Some(&picture));
 
-        // Loading view.
-        let loading_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        // Loading view: crisp 60fps Cairo arc spinner + status caption (0% CPU when hidden).
+        let loading_box = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
         loading_box.set_halign(gtk4::Align::Center);
         loading_box.set_valign(gtk4::Align::Center);
-        let spinner = gtk4::Spinner::new();
-        spinner.start();
+        let spinner = build_loading_spinner();
         let loading_lbl = gtk4::Label::new(Some("Starting camera…"));
         loading_lbl.add_css_class("placeholder-body");
         loading_box.append(&spinner);
@@ -176,6 +180,7 @@ impl CameraViews {
 
         Self {
             page,
+            stack,
             active,
             retry_flag,
         }
@@ -184,9 +189,57 @@ impl CameraViews {
     pub fn set_active(&self, on: bool) {
         let was = self.active.swap(on, Ordering::Relaxed);
         if on && !was {
+            self.stack.set_visible_child_name("loading");
             self.retry_flag.store(true, Ordering::Relaxed);
+        } else if !on && was {
+            self.stack.set_visible_child_name("loading");
         }
     }
+}
+
+fn build_loading_spinner() -> gtk4::DrawingArea {
+    let area = gtk4::DrawingArea::new();
+    area.set_size_request(24, 24);
+    area.set_halign(gtk4::Align::Center);
+    area.set_valign(gtk4::Align::Center);
+
+    let started = Instant::now();
+    let angle = Rc::new(Cell::new(0.0f64));
+
+    {
+        let angle = angle.clone();
+        area.set_draw_func(move |_, cr, w, h| {
+            let cx = w as f64 * 0.5;
+            let cy = h as f64 * 0.5;
+            let r = (w.min(h) as f64 * 0.5) - 2.5;
+            let a = angle.get();
+
+            // Subtle track ring
+            cr.set_line_width(2.0);
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.14);
+            cr.arc(cx, cy, r, 0.0, TAU);
+            let _ = cr.stroke();
+
+            // Smooth round-capped rotating arc
+            cr.set_line_cap(cairo::LineCap::Round);
+            cr.set_source_rgba(0.95, 0.95, 0.97, 0.86);
+            cr.arc(cx, cy, r, a, a + TAU * 0.28);
+            let _ = cr.stroke();
+        });
+    }
+
+    {
+        let angle = angle.clone();
+        area.add_tick_callback(move |a, _| {
+            if a.is_mapped() {
+                angle.set((started.elapsed().as_secs_f64() * 1.15 * TAU) % TAU);
+                a.queue_draw();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    area
 }
 
 fn camera_worker(

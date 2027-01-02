@@ -36,9 +36,11 @@ impl NotesViews {
 
         let copy_btn = gtk4::Button::with_label("Copy");
         copy_btn.add_css_class("pill-btn");
+        copy_btn.set_sensitive(!initial_text.trim().is_empty());
 
         let clear_btn = gtk4::Button::with_label("Clear");
         clear_btn.add_css_class("pill-btn");
+        clear_btn.set_sensitive(!initial_text.is_empty());
 
         top_bar.append(&status_lbl);
         top_bar.append(&copy_btn);
@@ -68,6 +70,8 @@ impl NotesViews {
         {
             let save_timer = save_timer.clone();
             let status_lbl = status_lbl.clone();
+            let copy_btn = copy_btn.clone();
+            let clear_btn = clear_btn.clone();
             buffer.connect_changed(move |buf| {
                 if let Some(old) = save_timer.borrow_mut().take() {
                     old.remove();
@@ -75,6 +79,8 @@ impl NotesViews {
                 let text = buf
                     .text(&buf.start_iter(), &buf.end_iter(), false)
                     .to_string();
+                copy_btn.set_sensitive(!text.trim().is_empty());
+                clear_btn.set_sensitive(!text.is_empty());
                 status_lbl.set_text(&notes_meta(&text));
                 let save_timer_inner = save_timer.clone();
                 let status_inner = status_lbl.clone();
