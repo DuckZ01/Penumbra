@@ -131,7 +131,13 @@ impl HardwareProfile {
         }
 
         let width = (self.phys_notch_width as f64 / scale).round() as i32;
-        let height = (self.phys_notch_height as f64 / scale).round() as i32;
+        // For top-edge LCD notches, floor `(h - 1) / scale` so fractional scaling (e.g. 1.6x)
+        // never rounds the pill 1px past the physical glass cutout bottom.
+        let height = if self.phys_cutout_y == 0 {
+            (((self.phys_notch_height - 1).max(1) as f64) / scale).floor() as i32
+        } else {
+            (self.phys_notch_height as f64 / scale).round() as i32
+        };
 
         // Check whether the active display actually exposes the physical cutout area.
         let phys_height = (logical_screen_height as f64 * scale).round() as i32;
@@ -502,7 +508,7 @@ mod tests {
         assert!(!geom.is_floating_island);
         assert_eq!(geom.top_offset, 0);
         assert_eq!(geom.width, 194);
-        assert_eq!(geom.height, 36);
+        assert_eq!(geom.height, 35);
     }
 
     #[test]
