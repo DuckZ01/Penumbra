@@ -223,19 +223,32 @@ fn detect_from_devicetree(model: &str) -> Option<HardwareProfile> {
         }
     }
 
-    let phys_notch_height = fallback_notch_height?;
-    // Use `apple,notch-width` directly if provided by the DTS; otherwise derive from Apple's
-    // consistent ~5.05:1 notch aspect ratio (64px Air -> 323px, 74px Pro -> 374px).
-    let phys_notch_width = fallback_notch_width
-        .unwrap_or_else(|| ((phys_notch_height as f64) * 5.05).round() as i32);
+    let raw_menubar_height = fallback_notch_height?;
+    // `apple,notch-height` in older kernels is the desktop menu-bar reservation (64px Air, 74px Pro),
+    // which extends ~6-11 physical px below the actual camera housing. When `apple,panel-cutout`
+    // isn't present yet, map it to the exact physical camera cutout dimensions from aurora-silicon/linux.
+    let lower = model.to_lowercase();
+    let (phys_notch_width, phys_notch_height) = if raw_menubar_height == 64 {
+        if lower.contains("15-inch") {
+            (fallback_notch_width.unwrap_or(308), 55)
+        } else {
+            (fallback_notch_width.unwrap_or(310), 58)
+        }
+    } else if raw_menubar_height == 74 {
+        (fallback_notch_width.unwrap_or(368), 63)
+    } else {
+        let h = ((raw_menubar_height as f64) * 0.88).round() as i32;
+        let w = fallback_notch_width.unwrap_or_else(|| ((h as f64) * 5.4).round() as i32);
+        (w, h)
+    };
 
     let dt_show_notch = read_show_notch_flag();
     let expected_full_height = read_dt_framebuffer_height()
         .map(|fb_h| {
-            // If boot framebuffer already excluded the notch (`show-notch=0`), add notch height
+            // If boot framebuffer already excluded the notch (`show-notch=0`), add menu-bar height
             // so `expected_full_height` always represents the full notched panel height.
             if dt_show_notch == Some(false) {
-                fb_h + phys_notch_height
+                fb_h + raw_menubar_height
             } else {
                 fb_h
             }
