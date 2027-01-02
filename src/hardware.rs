@@ -1,22 +1,29 @@
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+const DT_BASE: &str = "/sys/firmware/devicetree/base";
+
 /// Physical notch specifications in native panel pixels for Apple Silicon MacBooks.
 #[derive(Debug, Clone)]
 pub struct HardwareProfile {
     pub model_name: String,
     pub is_notched_macbook: bool,
+    /// True when physical notch dimensions were read directly from the Linux Device Tree.
+    pub from_devicetree: bool,
     /// Native physical width of the notch cutout in pixels.
     pub phys_notch_width: i32,
     /// Native physical height of the notch cutout in pixels.
     pub phys_notch_height: i32,
     /// Native panel height when the notch area is exposed (e.g. 1664 on 13" Air).
     pub expected_full_height: i32,
+    /// Explicit notch exposure flag from Device Tree (`chosen/asahi,show-notch`) or kernel cmdline.
+    pub dt_show_notch: Option<bool>,
 }
 
 /// Resolved logical geometry (in GTK logical pixels) for the active monitor.
@@ -31,55 +38,68 @@ pub struct NotchGeometry {
 
 impl HardwareProfile {
     pub fn detect() -> Self {
-        let raw_model = fs::read_to_string("/sys/firmware/devicetree/base/model")
+        let raw_model = fs::read_to_string(format!("{DT_BASE}/model"))
             .unwrap_or_else(|_| "Unknown Linux Machine".to_string());
         let model = raw_model.trim_matches(char::from(0)).trim().to_string();
-        let lower = model.to_lowercase();
 
+        // Preferred path: read exact hardware notch height & panel metadata straight from
+        // the Linux Device Tree (`/sys/firmware/devicetree/base/soc/dcp@*/apple,notch-height`).
+        if let Some(profile) = detect_from_devicetree(&model) {
+            return profile;
+        }
+
+        // Fallback for older kernels without `apple,notch-height` in DTS or non-MacBook Linux machines.
+        let lower = model.to_lowercase();
         if lower.contains("macbook air") && lower.contains("13-inch") {
-            // M2 / M3 / M4 MacBook Air 13" (2560x1664)
             Self {
                 model_name: model,
                 is_notched_macbook: true,
+                from_devicetree: false,
                 phys_notch_width: 320,
-                phys_notch_height: 58,
+                phys_notch_height: 64,
                 expected_full_height: 1664,
+                dt_show_notch: read_show_notch_flag(),
             }
         } else if lower.contains("macbook air") && lower.contains("15-inch") {
-            // M2 / M3 / M4 MacBook Air 15" (2880x1864)
             Self {
                 model_name: model,
                 is_notched_macbook: true,
+                from_devicetree: false,
                 phys_notch_width: 320,
-                phys_notch_height: 58,
+                phys_notch_height: 64,
                 expected_full_height: 1864,
+                dt_show_notch: read_show_notch_flag(),
             }
         } else if lower.contains("macbook pro") && lower.contains("14-inch") {
-            // M1 / M2 / M3 / M4 MacBook Pro 14" (3024x1964, 74px tall notch)
             Self {
                 model_name: model,
                 is_notched_macbook: true,
+                from_devicetree: false,
                 phys_notch_width: 376,
                 phys_notch_height: 74,
                 expected_full_height: 1964,
+                dt_show_notch: read_show_notch_flag(),
             }
         } else if lower.contains("macbook pro") && lower.contains("16-inch") {
-            // M1 / M2 / M3 / M4 MacBook Pro 16" (3456x2234, 74px tall notch)
             Self {
                 model_name: model,
                 is_notched_macbook: true,
+                from_devicetree: false,
                 phys_notch_width: 376,
                 phys_notch_height: 74,
                 expected_full_height: 2234,
+                dt_show_notch: read_show_notch_flag(),
             }
         } else {
-            // Non-notched MacBook or other Linux laptop: floating pill defaults
+            // Non-notched MacBook or other Linux laptop: floating pill defaults.
             Self {
                 model_name: model,
                 is_notched_macbook: false,
+                from_devicetree: false,
                 phys_notch_width: 190,
                 phys_notch_height: 36,
                 expected_full_height: 0,
+                dt_show_notch: None,
             }
         }
     }
@@ -99,9 +119,19 @@ impl HardwareProfile {
         let width = (self.phys_notch_width as f64 / scale).round() as i32;
         let height = (self.phys_notch_height as f64 / scale).round() as i32;
 
-        // Check if the display's physical height includes the notch area.
+        // Check whether the active display actually exposes the physical notch area at y=0.
         let phys_height = (logical_screen_height as f64 * scale).round() as i32;
-        let flush_with_notch = (phys_height - self.expected_full_height).abs() <= 16;
+        let flush_with_notch = match self.dt_show_notch {
+            Some(false) => false,
+            Some(true) if self.expected_full_height > 0 => {
+                (phys_height - self.expected_full_height).abs() <= 16
+            }
+            Some(true) => true,
+            None if self.expected_full_height > 0 => {
+                (phys_height - self.expected_full_height).abs() <= 16
+            }
+            None => false,
+        };
 
         NotchGeometry {
             width: width.max(120),
@@ -110,6 +140,112 @@ impl HardwareProfile {
             flush_with_notch,
         }
     }
+}
+
+fn detect_from_devicetree(model: &str) -> Option<HardwareProfile> {
+    let soc_dir = Path::new(DT_BASE).join("soc");
+    let entries = fs::read_dir(soc_dir).ok()?;
+
+    let mut notch_height: Option<i32> = None;
+    let mut notch_width: Option<i32> = None;
+
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with("dcp@") {
+            continue;
+        }
+        let dcp_path = entry.path();
+        if let Some(h) = read_dt_u32(&dcp_path.join("apple,notch-height"))
+            && h > 0
+            && h < 300
+        {
+            notch_height = Some(h as i32);
+            notch_width = read_dt_u32(&dcp_path.join("apple,notch-width"))
+                .filter(|&w| w > 40 && w < 1200)
+                .map(|w| w as i32);
+            break;
+        }
+    }
+
+    let phys_notch_height = notch_height?;
+    // Use `apple,notch-width` directly if provided by the DTS; otherwise derive from Apple's
+    // consistent ~5.05:1 notch aspect ratio (64px Air -> 323px, 74px Pro -> 374px).
+    let phys_notch_width = notch_width
+        .unwrap_or_else(|| ((phys_notch_height as f64) * 5.05).round() as i32);
+
+    let dt_show_notch = read_show_notch_flag();
+    let expected_full_height = read_dt_framebuffer_height()
+        .map(|fb_h| {
+            // If boot framebuffer already excluded the notch (`show-notch=0`), add notch height
+            // so `expected_full_height` always represents the full notched panel height.
+            if dt_show_notch == Some(false) {
+                fb_h + phys_notch_height
+            } else {
+                fb_h
+            }
+        })
+        .unwrap_or(0);
+
+    Some(HardwareProfile {
+        model_name: model.to_string(),
+        is_notched_macbook: true,
+        from_devicetree: true,
+        phys_notch_width,
+        phys_notch_height,
+        expected_full_height,
+        dt_show_notch,
+    })
+}
+
+fn read_dt_u32(path: &Path) -> Option<u32> {
+    let bytes = fs::read(path).ok()?;
+    let arr: [u8; 4] = bytes.get(0..4)?.try_into().ok()?;
+    Some(u32::from_be_bytes(arr))
+}
+
+fn read_dt_framebuffer_height() -> Option<i32> {
+    let chosen = Path::new(DT_BASE).join("chosen");
+    let entries = fs::read_dir(chosen).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|s| s.starts_with("framebuffer@"))
+            && let Some(h) = read_dt_u32(&entry.path().join("height"))
+            && h > 400
+        {
+            return Some(h as i32);
+        }
+    }
+    None
+}
+
+/// Checks kernel cmdline (`apple_dcp.show_notch=0/1`) and Device Tree (`chosen/asahi,show-notch`).
+fn read_show_notch_flag() -> Option<bool> {
+    if let Ok(cmdline) = fs::read_to_string("/proc/cmdline") {
+        for token in cmdline.split_whitespace() {
+            if let Some(val) = token
+                .strip_prefix("apple_dcp.show_notch=")
+                .or_else(|| token.strip_prefix("show_notch="))
+            {
+                if val == "1" || val.eq_ignore_ascii_case("true") {
+                    return Some(true);
+                } else if val == "0" || val.eq_ignore_ascii_case("false") {
+                    return Some(false);
+                }
+            }
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(format!("{DT_BASE}/chosen/asahi,show-notch")) {
+        let s = raw.trim_matches(char::from(0)).trim();
+        if s == "1" {
+            return Some(true);
+        } else if s == "0" {
+            return Some(false);
+        }
+    }
+    None
 }
 
 /// Background watcher that detects when the focused window is fullscreen across

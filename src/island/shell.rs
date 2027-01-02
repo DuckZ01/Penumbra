@@ -1052,12 +1052,17 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     {
         let st = shared.borrow();
         eprintln!(
-            "[penumbra] model='{}' scale={:.2} detected={}x{} flush={}",
+            "[penumbra] model='{}' scale={:.2} detected={}x{} flush={} source={}",
             st.profile.model_name,
             scale,
             st.detected_geom.width,
             st.detected_geom.height,
-            st.detected_geom.flush_with_notch
+            st.detected_geom.flush_with_notch,
+            if st.profile.from_devicetree {
+                "devicetree"
+            } else {
+                "fallback"
+            }
         );
     }
 
