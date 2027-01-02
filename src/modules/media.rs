@@ -432,16 +432,17 @@ fn match_deezer_artwork(json: &str, title: &str, primary_artist: &str) -> Option
     let mut best_url: Option<String> = None;
     let mut best_score = 0u32;
 
-    while let Some(pos) = rest.find("\"cover_xl\"") {
+    while let Some(pos) = rest.find("\"cover_big\"") {
         // Walk back to the start of the enclosing track item (`"readable":` marks each Deezer result).
         let item_start = rest[..pos].rfind("\"readable\":").unwrap_or(0);
-        let after = &rest[pos + 10..];
-        let item_end = after.find('}').map(|i| pos + 10 + i + 1).unwrap_or(rest.len());
+        let after = &rest[pos + 11..];
+        let item_end = after.find('}').map(|i| pos + 11 + i + 1).unwrap_or(rest.len());
         let chunk = &rest[item_start..item_end];
         rest = &rest[item_end.min(rest.len())..];
 
-        let Some(cover_url) = extract_json_string(chunk, "cover_xl")
-            .or_else(|| extract_json_string(chunk, "cover_big"))
+        // Prefer 500x500 (`cover_big`): 1.5x sharper than 333px retina display at 1/4 the GPU cost of 1000x1000.
+        let Some(cover_url) = extract_json_string(chunk, "cover_big")
+            .or_else(|| extract_json_string(chunk, "cover_xl"))
         else {
             continue;
         };
@@ -829,6 +830,14 @@ pub struct MediaViews {
     lyrics_state: Arc<Mutex<LyricsData>>,
     updating_scale: Rc<Cell<bool>>,
     updating_vol: Rc<Cell<bool>>,
+    cached_title: RefCell<String>,
+    cached_subtitle: RefCell<String>,
+    cached_pos_str: RefCell<String>,
+    cached_len_str: RefCell<String>,
+    cached_len_secs: Cell<f64>,
+    cached_playing: Cell<Option<bool>>,
+    cached_vol_pct: Cell<i32>,
+    cached_vol_icon: Cell<&'static str>,
 }
 
 impl MediaViews {
@@ -1231,6 +1240,14 @@ impl MediaViews {
             lyrics_state: Arc::new(Mutex::new(LyricsData::Idle)),
             updating_scale,
             updating_vol,
+            cached_title: RefCell::new("Nothing Playing".to_string()),
+            cached_subtitle: RefCell::new("No active media".to_string()),
+            cached_pos_str: RefCell::new("0:00".to_string()),
+            cached_len_str: RefCell::new("0:00".to_string()),
+            cached_len_secs: Cell::new(-1.0),
+            cached_playing: Cell::new(None),
+            cached_vol_pct: Cell::new(-1),
+            cached_vol_icon: Cell::new("audio-volume-high-symbolic"),
         }
     }
 
@@ -1250,8 +1267,9 @@ impl MediaViews {
         if let Some((r, g, b)) = rgb {
             // Elliptical ambient wash centered along the cover's right edge so it blooms softly
             // behind the title/controls while fading to 0.0 before touching any box edge.
+            // Keep `.media-art-frame` shadow-free (no per-frame FBO Gaussian blur during open/close).
             let css = format!(
-                ".media-card.art-tinted {{\n    background: radial-gradient(ellipse 46% 50% at 46% 50%, rgba({r}, {g}, {b}, 0.28) 0%, rgba({r}, {g}, {b}, 0.13) 48%, rgba({r}, {g}, {b}, 0.03) 76%, rgba(0, 0, 0, 0) 100%);\n}}\n.media-art-frame.art-tinted {{\n    border-color: rgba({r}, {g}, {b}, 0.28);\n    box-shadow: 0 8px 26px rgba({r}, {g}, {b}, 0.20), 0 6px 16px rgba(0, 0, 0, 0.55);\n}}\n"
+                ".media-card.art-tinted {{\n    background: radial-gradient(ellipse 46% 50% at 46% 50%, rgba({r}, {g}, {b}, 0.28) 0%, rgba({r}, {g}, {b}, 0.13) 48%, rgba({r}, {g}, {b}, 0.03) 76%, rgba(0, 0, 0, 0) 100%);\n}}\n.media-art-frame.art-tinted {{\n    border-color: rgba({r}, {g}, {b}, 0.28);\n}}\n"
             );
             self.tint_provider.load_from_string(&css);
             self.card.add_css_class("art-tinted");
@@ -1277,17 +1295,21 @@ impl MediaViews {
     }
 
     pub fn apply_snapshot(&self, snap: &MediaSnapshot, sys_vol: Option<(f64, bool)>) {
-        // Keep system volume bar in sync using HudViews' off-thread cached volume (zero UI blocking).
+        // Keep system volume bar in sync using HudViews' off-thread cached volume (only touch widgets on change).
         if let Some((vol, muted)) = sys_vol {
             let pct = if muted {
                 0.0
             } else {
                 (vol * 100.0).clamp(0.0, 100.0)
             };
-            self.updating_vol.set(true);
-            self.vol_scale.set_value(pct);
-            self.updating_vol.set(false);
-            self.vol_pct_label.set_text(&format!("{}%", pct.round() as i32));
+            let pct_i = pct.round() as i32;
+            if self.cached_vol_pct.get() != pct_i {
+                self.cached_vol_pct.set(pct_i);
+                self.updating_vol.set(true);
+                self.vol_scale.set_value(pct);
+                self.updating_vol.set(false);
+                self.vol_pct_label.set_text(&format!("{pct_i}%"));
+            }
             let icon = if muted || pct <= 0.5 {
                 "audio-volume-muted-symbolic"
             } else if pct < 35.0 {
@@ -1297,23 +1319,44 @@ impl MediaViews {
             } else {
                 "audio-volume-high-symbolic"
             };
-            self.vol_mute_btn.set_icon_name(icon);
+            if self.cached_vol_icon.get() != icon {
+                self.cached_vol_icon.set(icon);
+                self.vol_mute_btn.set_icon_name(icon);
+            }
         }
         if !snap.available {
-            self.title_label.set_text("Nothing Playing");
-            self.artist_label.set_text("No active media");
-            self.play_btn.set_icon_name("media-playback-start-symbolic");
+            if *self.cached_title.borrow() != "Nothing Playing" {
+                *self.cached_title.borrow_mut() = "Nothing Playing".to_string();
+                self.title_label.set_text("Nothing Playing");
+            }
+            if *self.cached_subtitle.borrow() != "No active media" {
+                *self.cached_subtitle.borrow_mut() = "No active media".to_string();
+                self.artist_label.set_text("No active media");
+            }
+            if self.cached_playing.get() != Some(false) {
+                self.cached_playing.set(Some(false));
+                self.play_btn.set_icon_name("media-playback-start-symbolic");
+            }
             self.prev_btn.set_sensitive(false);
             self.play_btn.set_sensitive(false);
             self.next_btn.set_sensitive(false);
             self.player_btn.set_visible(false);
             self.lyrics_btn.set_sensitive(false);
-            self.pos_label.set_text("0:00");
-            self.len_label.set_text("0:00");
-            self.updating_scale.set(true);
-            self.scrub_scale.set_range(0.0, 1.0);
-            self.scrub_scale.set_value(0.0);
-            self.updating_scale.set(false);
+            if *self.cached_pos_str.borrow() != "0:00" {
+                *self.cached_pos_str.borrow_mut() = "0:00".to_string();
+                self.pos_label.set_text("0:00");
+            }
+            if *self.cached_len_str.borrow() != "0:00" {
+                *self.cached_len_str.borrow_mut() = "0:00".to_string();
+                self.len_label.set_text("0:00");
+            }
+            if self.cached_len_secs.get() != 0.0 {
+                self.cached_len_secs.set(0.0);
+                self.updating_scale.set(true);
+                self.scrub_scale.set_range(0.0, 1.0);
+                self.scrub_scale.set_value(0.0);
+                self.updating_scale.set(false);
+            }
             self.scrub_scale.set_sensitive(false);
             self.art_picture.set_visible(false);
             self.art_fallback.set_visible(true);
@@ -1526,34 +1569,59 @@ impl MediaViews {
             }
         }
 
-        self.title_label.set_text(&snap.title);
+        if *self.cached_title.borrow() != snap.title {
+            *self.cached_title.borrow_mut() = snap.title.clone();
+            self.title_label.set_text(&snap.title);
+        }
         let subtitle = if snap.artist.eq_ignore_ascii_case(&snap.player_name) {
             snap.artist.clone()
         } else {
             format!("{} • {}", snap.artist, snap.player_name)
         };
-        self.artist_label.set_text(&subtitle);
-        self.play_btn.set_icon_name(if snap.playing {
-            "media-playback-pause-symbolic"
-        } else {
-            "media-playback-start-symbolic"
-        });
+        if *self.cached_subtitle.borrow() != subtitle {
+            *self.cached_subtitle.borrow_mut() = subtitle.clone();
+            self.artist_label.set_text(&subtitle);
+        }
+        if self.cached_playing.get() != Some(snap.playing) {
+            self.cached_playing.set(Some(snap.playing));
+            self.play_btn.set_icon_name(if snap.playing {
+                "media-playback-pause-symbolic"
+            } else {
+                "media-playback-start-symbolic"
+            });
+        }
 
         let len_secs = (snap.length_us as f64 / 1_000_000.0).max(0.0);
         let pos_secs = (snap.position_us as f64 / 1_000_000.0).clamp(0.0, len_secs.max(1.0));
 
-        self.pos_label.set_text(&format_time(snap.position_us));
-        self.len_label.set_text(&format_time(snap.length_us));
+        let pos_str = format_time(snap.position_us);
+        if *self.cached_pos_str.borrow() != pos_str {
+            *self.cached_pos_str.borrow_mut() = pos_str.clone();
+            self.pos_label.set_text(&pos_str);
+        }
+        let len_str = format_time(snap.length_us);
+        if *self.cached_len_str.borrow() != len_str {
+            *self.cached_len_str.borrow_mut() = len_str.clone();
+            self.len_label.set_text(&len_str);
+        }
 
         self.updating_scale.set(true);
         if len_secs > 0.5 {
             self.scrub_scale.set_sensitive(true);
-            self.scrub_scale.set_range(0.0, len_secs);
-            self.scrub_scale.set_value(pos_secs);
+            if (self.cached_len_secs.get() - len_secs).abs() > 0.25 {
+                self.cached_len_secs.set(len_secs);
+                self.scrub_scale.set_range(0.0, len_secs);
+            }
+            if (self.scrub_scale.value() - pos_secs).abs() > 0.25 {
+                self.scrub_scale.set_value(pos_secs);
+            }
         } else {
             self.scrub_scale.set_sensitive(false);
-            self.scrub_scale.set_range(0.0, 1.0);
-            self.scrub_scale.set_value(0.0);
+            if self.cached_len_secs.get() != 0.0 {
+                self.cached_len_secs.set(0.0);
+                self.scrub_scale.set_range(0.0, 1.0);
+                self.scrub_scale.set_value(0.0);
+            }
         }
         self.updating_scale.set(false);
 

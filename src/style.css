@@ -37,7 +37,7 @@ window.penumbra-window *:drop(active) {
     border-bottom-left-radius: 26px;
     border-bottom-right-radius: 26px;
     border: none;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.76), 0 4px 12px rgba(0, 0, 0, 0.52);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.72);
 }
 
 /* Top notch-flanking strip */
@@ -186,7 +186,6 @@ button.menu-tile:active {
     border-radius: 14px;
     background: rgba(255, 255, 255, 0.045);
     border: 1px solid rgba(255, 255, 255, 0.10);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
 }
 
 .media-art-fallback {
@@ -228,7 +227,7 @@ button.menu-tile:active {
     background: @penumbra_ink;
     color: @penumbra_ink_dark;
     border: none;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
+    box-shadow: none;
     min-width: 44px;
     min-height: 44px;
     -gtk-icon-size: 17px;
@@ -649,7 +648,6 @@ button.timer-chip-btn.active {
     min-height: 34px;
     font-size: 12.5px;
     font-weight: 700;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
@@ -949,7 +947,6 @@ checkbutton.todo-check > check:checked {
     min-height: 32px;
     font-size: 12px;
     font-weight: 700;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     transition: background-color 140ms ease;
 }
 
