@@ -66,7 +66,7 @@ impl SharedState {
     }
 
     fn auto_hide_from_zero(&self) -> bool {
-        self.config.hide_when_idle && !self.detected_geom.flush_with_notch
+        self.config.hide_when_idle && !self.detected_geom.has_physical_cutout
     }
 
     fn target_dimensions(&self, state: IslandState) -> (f64, f64) {
@@ -80,14 +80,14 @@ impl SharedState {
                 }
             }
             IslandState::Ambient => {
-                let extra = if self.config.hud_enabled && self.smart_ctx.hud_active {
-                    AMBIENT_HUD_EXTRA_WIDTH
+                let (extra, min_w) = if self.config.hud_enabled && self.smart_ctx.hud_active {
+                    (AMBIENT_HUD_EXTRA_WIDTH, 310)
                 } else if self.smart_ctx.timer_running {
-                    AMBIENT_TIMER_EXTRA_WIDTH
+                    (AMBIENT_TIMER_EXTRA_WIDTH, 224)
                 } else {
-                    AMBIENT_MEDIA_EXTRA_WIDTH
+                    (AMBIENT_MEDIA_EXTRA_WIDTH, 188)
                 };
-                ((nw + extra) as f64, nh as f64)
+                ((nw + extra).max(min_w) as f64, nh as f64)
             }
             IslandState::Expanded => (EXPANDED_WIDTH as f64, EXPANDED_HEIGHT as f64),
         }
@@ -123,7 +123,7 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     };
 
     let initial_hide = config.hide_when_idle;
-    let initial_slide_zero = initial_hide && !detected_geom.flush_with_notch;
+    let initial_slide_zero = initial_hide && !detected_geom.has_physical_cutout;
 
     let shared = Rc::new(RefCell::new(SharedState {
         config,
@@ -181,6 +181,8 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     }
     if shared.borrow().detected_geom.flush_with_notch || initial_slide_zero {
         pill.add_css_class("flush-notch");
+    } else if shared.borrow().detected_geom.is_floating_island {
+        pill.add_css_class("floating-island");
     }
     pill.set_halign(gtk4::Align::Center);
     pill.set_valign(gtk4::Align::Start);
@@ -1051,13 +1053,21 @@ pub fn build_island_window(app: &adw::Application) -> gtk4::ApplicationWindow {
     // Log detected hardware for quick debugging.
     {
         let st = shared.borrow();
+        let kind = if st.detected_geom.is_floating_island {
+            "dynamic-island"
+        } else if st.detected_geom.flush_with_notch {
+            "notch"
+        } else {
+            "floating"
+        };
         eprintln!(
-            "[penumbra] model='{}' scale={:.2} detected={}x{} flush={} source={}",
+            "[penumbra] model='{}' scale={:.2} detected={}x{}+{} kind={} source={}",
             st.profile.model_name,
             scale,
             st.detected_geom.width,
             st.detected_geom.height,
-            st.detected_geom.flush_with_notch,
+            st.detected_geom.top_offset,
+            kind,
             if st.profile.from_devicetree {
                 "devicetree"
             } else {

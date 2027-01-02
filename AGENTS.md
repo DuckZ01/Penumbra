@@ -7,7 +7,7 @@ Guidance for AI coding agents working on **Penumbra**, a native Wayland Dynamic 
 Penumbra sits flush with the physical MacBook notch cutout (and degrades cleanly to a top-center floating pill on non-notched displays). It operates as a 3-state machine:
 
 1. **Idle (`IslandState::Idle`)**:
-   - Sized to the physical notch read directly from the Linux Device Tree (`/sys/firmware/devicetree/base/soc/dcp@*/apple,notch-height`, `chosen/asahi,show-notch`, and `chosen/framebuffer@*/height`, with model-name fallbacks; e.g., `64px` physical -> `202x40` logical px at 1.6x scale on a 13" M4 MacBook Air).
+   - Sized to the physical display cutout read directly from the Linux Device Tree: prefers the 8-cell `/sys/firmware/devicetree/base/soc/dcp@*/apple,panel-cutout` (`<panel_w panel_h cutout_x cutout_y cutout_w cutout_h top_r bottom_r>`), which unambiguously distinguishes top-edge notches (`cutout_y == 0`, `.flush-notch`) from floating OLED Dynamic Island pills (`cutout_y > 0`, `.floating-island` anchored at `top_offset = cutout_y / scale` with rounded capsule corners and `26px` expanded corners all around). Falls back to `apple,notch-height` + `chosen/asahi,show-notch` + `chosen/framebuffer@*/height`, then model-name defaults.
    - `background-color: rgba(0, 0, 0, 0.01)` once tucked away so even slight pixel differences across MacBook models are invisible while still being hit-tested by Wayland.
    - Wayland `input_region` is locked tightly to the notch box so nearby window titlebars remain clickable.
 2. **Live Activities (`IslandState::Ambient`)**:
@@ -77,7 +77,7 @@ Penumbra sits flush with the physical MacBook notch cutout (and degrades cleanly
 src/
 ├── main.rs            # Defaults GSK_RENDERER=gl if unset, loads base CSS, icon fallback check, launches AdwApplication
 ├── config.rs          # ~/.config/penumbra/config.toml (serde/toml), EXPANDED_WIDTH/HEIGHT (520x300), ModuleId enum
-├── hardware.rs        # Device Tree (`apple,notch-height`, `asahi,show-notch`) notch detection + event-driven niri/hyprland/sway FullscreenWatcher
+├── hardware.rs        # Device Tree (`apple,panel-cutout`, `apple,notch-height`, `asahi,show-notch`) cutout detection + event-driven niri/hyprland/sway FullscreenWatcher
 ├── ipc.rs             # Lightweight Unix socket IPC (`$XDG_RUNTIME_DIR/penumbra.sock`) & `penumbra ctl` CLI
 ├── process.rs         # `die_with_parent` (`PR_SET_PDEATHSIG`) helper so long-lived child watchers never orphan
 ├── island/

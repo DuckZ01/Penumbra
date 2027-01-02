@@ -33,11 +33,20 @@ window.penumbra-window *:drop(active) {
     border-bottom-right-radius: 14px;
 }
 
+.penumbra-pill.floating-island {
+    border-radius: 999px;
+}
+
 .penumbra-pill.expanded {
     border-bottom-left-radius: 26px;
     border-bottom-right-radius: 26px;
     border: none;
     box-shadow: 0 10px 24px rgba(0, 0, 0, 0.72);
+}
+
+.penumbra-pill.expanded:not(.flush-notch) {
+    border-top-left-radius: 26px;
+    border-top-right-radius: 26px;
 }
 
 /* Top notch-flanking strip */

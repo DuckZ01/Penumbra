@@ -9,18 +9,21 @@ use std::time::Duration;
 
 const DT_BASE: &str = "/sys/firmware/devicetree/base";
 
-/// Physical notch specifications in native panel pixels for Apple Silicon MacBooks.
+/// Physical display cutout specifications in native panel pixels for Apple Silicon MacBooks.
+/// Supports both top-edge notches (`cutout_y == 0`) and floating OLED Dynamic Island pills (`cutout_y > 0`).
 #[derive(Debug, Clone)]
 pub struct HardwareProfile {
     pub model_name: String,
     pub is_notched_macbook: bool,
-    /// True when physical notch dimensions were read directly from the Linux Device Tree.
+    /// True when physical cutout dimensions were read directly from the Linux Device Tree.
     pub from_devicetree: bool,
-    /// Native physical width of the notch cutout in pixels.
+    /// Native physical width of the cutout in pixels.
     pub phys_notch_width: i32,
-    /// Native physical height of the notch cutout in pixels.
+    /// Native physical height of the cutout in pixels.
     pub phys_notch_height: i32,
-    /// Native panel height when the notch area is exposed (e.g. 1664 on 13" Air).
+    /// Native physical distance from top edge of panel to top of cutout (`0` for notch, `> 0` for Dynamic Island).
+    pub phys_cutout_y: i32,
+    /// Native panel height when the cutout area is exposed (e.g. 1664 on 13" Air, 1986 on 14" OLED MBP).
     pub expected_full_height: i32,
     /// Explicit notch exposure flag from Device Tree (`chosen/asahi,show-notch`) or kernel cmdline.
     pub dt_show_notch: Option<bool>,
@@ -32,8 +35,12 @@ pub struct NotchGeometry {
     pub width: i32,
     pub height: i32,
     pub top_offset: i32,
-    /// True when the compositor exposes the physical notch strip at y=0.
+    /// True when the active display has a physical cutout (either top-edge notch or floating Dynamic Island).
+    pub has_physical_cutout: bool,
+    /// True when the physical cutout meets y=0 (classic MacBook notch, flat top corners).
     pub flush_with_notch: bool,
+    /// True when the physical cutout floats below y=0 (OLED MacBook Dynamic Island capsule).
+    pub is_floating_island: bool,
 }
 
 impl HardwareProfile {
@@ -42,21 +49,22 @@ impl HardwareProfile {
             .unwrap_or_else(|_| "Unknown Linux Machine".to_string());
         let model = raw_model.trim_matches(char::from(0)).trim().to_string();
 
-        // Preferred path: read exact hardware notch height & panel metadata straight from
-        // the Linux Device Tree (`/sys/firmware/devicetree/base/soc/dcp@*/apple,notch-height`).
+        // Preferred path: read exact hardware cutout geometry straight from the Linux Device Tree
+        // (`soc/dcp@*/apple,panel-cutout` -> `soc/dcp@*/apple,notch-height`).
         if let Some(profile) = detect_from_devicetree(&model) {
             return profile;
         }
 
-        // Fallback for older kernels without `apple,notch-height` in DTS or non-MacBook Linux machines.
+        // Fallback for older kernels without cutout DT properties or non-MacBook Linux machines.
         let lower = model.to_lowercase();
         if lower.contains("macbook air") && lower.contains("13-inch") {
             Self {
                 model_name: model,
                 is_notched_macbook: true,
                 from_devicetree: false,
-                phys_notch_width: 320,
-                phys_notch_height: 64,
+                phys_notch_width: 310,
+                phys_notch_height: 58,
+                phys_cutout_y: 0,
                 expected_full_height: 1664,
                 dt_show_notch: read_show_notch_flag(),
             }
@@ -65,8 +73,9 @@ impl HardwareProfile {
                 model_name: model,
                 is_notched_macbook: true,
                 from_devicetree: false,
-                phys_notch_width: 320,
-                phys_notch_height: 64,
+                phys_notch_width: 308,
+                phys_notch_height: 55,
+                phys_cutout_y: 0,
                 expected_full_height: 1864,
                 dt_show_notch: read_show_notch_flag(),
             }
@@ -75,8 +84,9 @@ impl HardwareProfile {
                 model_name: model,
                 is_notched_macbook: true,
                 from_devicetree: false,
-                phys_notch_width: 376,
-                phys_notch_height: 74,
+                phys_notch_width: 368,
+                phys_notch_height: 63,
+                phys_cutout_y: 0,
                 expected_full_height: 1964,
                 dt_show_notch: read_show_notch_flag(),
             }
@@ -85,8 +95,9 @@ impl HardwareProfile {
                 model_name: model,
                 is_notched_macbook: true,
                 from_devicetree: false,
-                phys_notch_width: 376,
-                phys_notch_height: 74,
+                phys_notch_width: 368,
+                phys_notch_height: 63,
+                phys_cutout_y: 0,
                 expected_full_height: 2234,
                 dt_show_notch: read_show_notch_flag(),
             }
@@ -98,6 +109,7 @@ impl HardwareProfile {
                 from_devicetree: false,
                 phys_notch_width: 190,
                 phys_notch_height: 36,
+                phys_cutout_y: 0,
                 expected_full_height: 0,
                 dt_show_notch: None,
             }
@@ -112,16 +124,18 @@ impl HardwareProfile {
                 width: self.phys_notch_width,
                 height: self.phys_notch_height,
                 top_offset: 6,
+                has_physical_cutout: false,
                 flush_with_notch: false,
+                is_floating_island: false,
             };
         }
 
         let width = (self.phys_notch_width as f64 / scale).round() as i32;
         let height = (self.phys_notch_height as f64 / scale).round() as i32;
 
-        // Check whether the active display actually exposes the physical notch area at y=0.
+        // Check whether the active display actually exposes the physical cutout area.
         let phys_height = (logical_screen_height as f64 * scale).round() as i32;
-        let flush_with_notch = match self.dt_show_notch {
+        let cutout_exposed = match self.dt_show_notch {
             Some(false) => false,
             Some(true) if self.expected_full_height > 0 => {
                 (phys_height - self.expected_full_height).abs() <= 16
@@ -133,11 +147,25 @@ impl HardwareProfile {
             None => false,
         };
 
+        // `phys_cutout_y > 0` indicates a floating Dynamic Island pill (OLED MacBook Pro);
+        // `phys_cutout_y == 0` indicates a classic top-edge MacBook notch.
+        let is_floating_island = cutout_exposed && self.phys_cutout_y > 0;
+        let flush_with_notch = cutout_exposed && self.phys_cutout_y == 0;
+        let top_offset = if is_floating_island {
+            ((self.phys_cutout_y as f64) / scale).round().max(1.0) as i32
+        } else if flush_with_notch {
+            0
+        } else {
+            4
+        };
+
         NotchGeometry {
-            width: width.max(120),
-            height: height.max(28),
-            top_offset: if flush_with_notch { 0 } else { 4 },
+            width: width.max(48),
+            height: height.max(26),
+            top_offset,
+            has_physical_cutout: cutout_exposed,
             flush_with_notch,
+            is_floating_island,
         }
     }
 }
@@ -146,8 +174,8 @@ fn detect_from_devicetree(model: &str) -> Option<HardwareProfile> {
     let soc_dir = Path::new(DT_BASE).join("soc");
     let entries = fs::read_dir(soc_dir).ok()?;
 
-    let mut notch_height: Option<i32> = None;
-    let mut notch_width: Option<i32> = None;
+    let mut fallback_notch_height: Option<i32> = None;
+    let mut fallback_notch_width: Option<i32> = None;
 
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -158,22 +186,47 @@ fn detect_from_devicetree(model: &str) -> Option<HardwareProfile> {
             continue;
         }
         let dcp_path = entry.path();
-        if let Some(h) = read_dt_u32(&dcp_path.join("apple,notch-height"))
+
+        // Priority 1: `apple,panel-cutout` (8 big-endian u32 cells from aurora-silicon/linux):
+        // `<panel_w panel_h cutout_x cutout_y cutout_w cutout_h top_radius bottom_radius>`.
+        // Unambiguously distinguishes top-edge notches (`cutout_y == 0`) from floating OLED
+        // Dynamic Island pills (`cutout_y > 0`).
+        if let Some(cells) = read_dt_u32_vec(&dcp_path.join("apple,panel-cutout"), 8) {
+            let panel_h = cells[1] as i32;
+            let cutout_y = cells[3] as i32;
+            let cutout_w = cells[4] as i32;
+            let cutout_h = cells[5] as i32;
+            if panel_h > 400 && cutout_w > 40 && cutout_h > 10 && cutout_h < 300 {
+                return Some(HardwareProfile {
+                    model_name: model.to_string(),
+                    is_notched_macbook: true,
+                    from_devicetree: true,
+                    phys_notch_width: cutout_w,
+                    phys_notch_height: cutout_h,
+                    phys_cutout_y: cutout_y.max(0),
+                    expected_full_height: panel_h,
+                    dt_show_notch: read_show_notch_flag(),
+                });
+            }
+        }
+
+        // Priority 2: `apple,notch-height` (present on current/older Aurora & Asahi kernels).
+        if fallback_notch_height.is_none()
+            && let Some(h) = read_dt_u32(&dcp_path.join("apple,notch-height"))
             && h > 0
             && h < 300
         {
-            notch_height = Some(h as i32);
-            notch_width = read_dt_u32(&dcp_path.join("apple,notch-width"))
+            fallback_notch_height = Some(h as i32);
+            fallback_notch_width = read_dt_u32(&dcp_path.join("apple,notch-width"))
                 .filter(|&w| w > 40 && w < 1200)
                 .map(|w| w as i32);
-            break;
         }
     }
 
-    let phys_notch_height = notch_height?;
+    let phys_notch_height = fallback_notch_height?;
     // Use `apple,notch-width` directly if provided by the DTS; otherwise derive from Apple's
     // consistent ~5.05:1 notch aspect ratio (64px Air -> 323px, 74px Pro -> 374px).
-    let phys_notch_width = notch_width
+    let phys_notch_width = fallback_notch_width
         .unwrap_or_else(|| ((phys_notch_height as f64) * 5.05).round() as i32);
 
     let dt_show_notch = read_show_notch_flag();
@@ -195,6 +248,7 @@ fn detect_from_devicetree(model: &str) -> Option<HardwareProfile> {
         from_devicetree: true,
         phys_notch_width,
         phys_notch_height,
+        phys_cutout_y: 0,
         expected_full_height,
         dt_show_notch,
     })
@@ -204,6 +258,19 @@ fn read_dt_u32(path: &Path) -> Option<u32> {
     let bytes = fs::read(path).ok()?;
     let arr: [u8; 4] = bytes.get(0..4)?.try_into().ok()?;
     Some(u32::from_be_bytes(arr))
+}
+
+fn read_dt_u32_vec(path: &Path, count: usize) -> Option<Vec<u32>> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() < count * 4 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let arr: [u8; 4] = bytes[i * 4..(i + 1) * 4].try_into().ok()?;
+        out.push(u32::from_be_bytes(arr));
+    }
+    Some(out)
 }
 
 fn read_dt_framebuffer_height() -> Option<i32> {
@@ -398,4 +465,70 @@ fn check_niri_fullscreen(screen_w: i32, screen_h: i32) -> bool {
         return false;
     };
     w >= (screen_w as f64 - 2.0) && h >= (screen_h as f64 - 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_lcd_notch_from_panel_cutout() {
+        let profile = HardwareProfile {
+            model_name: "Apple MacBook Air (13-inch, M4, 2025)".to_string(),
+            is_notched_macbook: true,
+            from_devicetree: true,
+            phys_notch_width: 310,
+            phys_notch_height: 58,
+            phys_cutout_y: 0,
+            expected_full_height: 1664,
+            dt_show_notch: Some(true),
+        };
+        let geom = profile.resolve_geometry(1.6, 1040);
+        assert!(geom.has_physical_cutout);
+        assert!(geom.flush_with_notch);
+        assert!(!geom.is_floating_island);
+        assert_eq!(geom.top_offset, 0);
+        assert_eq!(geom.width, 194);
+        assert_eq!(geom.height, 36);
+    }
+
+    #[test]
+    fn resolves_oled_dynamic_island_from_panel_cutout() {
+        // K114 14" OLED MacBook Pro: apple,panel-cutout = <3024 1986 1453 16 118 64 32 32>
+        let profile = HardwareProfile {
+            model_name: "Apple MacBook Pro (14-inch, OLED)".to_string(),
+            is_notched_macbook: true,
+            from_devicetree: true,
+            phys_notch_width: 118,
+            phys_notch_height: 64,
+            phys_cutout_y: 16,
+            expected_full_height: 1986,
+            dt_show_notch: Some(true),
+        };
+        let geom = profile.resolve_geometry(2.0, 993);
+        assert!(geom.has_physical_cutout);
+        assert!(!geom.flush_with_notch);
+        assert!(geom.is_floating_island);
+        assert_eq!(geom.top_offset, 8);
+        assert_eq!(geom.width, 59);
+        assert_eq!(geom.height, 32);
+    }
+
+    #[test]
+    fn external_monitor_disables_physical_cutout() {
+        let profile = HardwareProfile {
+            model_name: "Apple MacBook Pro (14-inch, OLED)".to_string(),
+            is_notched_macbook: true,
+            from_devicetree: true,
+            phys_notch_width: 118,
+            phys_notch_height: 64,
+            phys_cutout_y: 16,
+            expected_full_height: 1986,
+            dt_show_notch: Some(true),
+        };
+        let geom = profile.resolve_geometry(1.0, 1080);
+        assert!(!geom.has_physical_cutout);
+        assert!(!geom.flush_with_notch);
+        assert!(!geom.is_floating_island);
+    }
 }
